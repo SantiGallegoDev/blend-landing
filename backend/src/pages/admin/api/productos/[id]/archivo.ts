@@ -5,11 +5,12 @@ import { audit } from '../../../../../lib/audit';
 import { markCatalogChanged } from '../../../../../lib/catalog';
 import { can } from '../../../../../lib/guard';
 import { clientIp } from '../../../../../lib/ip';
+import { isUuid } from '../../../../../lib/params';
 import { deleteFile, signedDownloadUrl } from '../../../../../lib/storage';
 import { MAX_PDF_BYTES, storePdf } from '../../../../../lib/uploads';
 
 async function load(id: string | undefined) {
-  return db.query.product.findFirst({ where: eq(schema.product.id, id ?? '') });
+  return isUuid(id) ? db.query.product.findFirst({ where: eq(schema.product.id, id) }) : undefined;
 }
 
 // Sube (o reemplaza) el PDF privado de un e-book.

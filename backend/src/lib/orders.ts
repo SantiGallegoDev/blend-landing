@@ -32,23 +32,29 @@ export class CheckoutError extends Error {
   }
 }
 
+const BIG_ORDER = 'Para pedidos más grandes escríbenos por WhatsApp.';
+
 export const checkoutInput = z.object({
-  items: z.array(z.object({ variantId: z.uuid(), qty: z.number().int().min(1).max(50) })).max(30).default([]),
+  // Los topes llevan mensaje propio: la web le muestra al comprador el primero que falle.
+  items: z
+    .array(z.object({ variantId: z.uuid(), qty: z.number().int().min(1).max(50, 'Máximo 50 unidades de cada producto por pedido.') }))
+    .max(30, `Un pedido en línea admite hasta 30 productos distintos. ${BIG_ORDER}`)
+    .default([]),
   bundles: z
     .array(z.object({ bundleId: z.uuid(), picks: z.array(z.object({ variantId: z.uuid(), qty: z.number().int().min(1).max(48) })).min(1).max(20) }))
-    .max(10)
+    .max(10, `Un pedido en línea admite hasta 10 cajas. ${BIG_ORDER}`)
     .default([]),
   customer: z.object({
-    name: z.string().trim().min(2, 'Escribe tu nombre').max(80),
-    email: z.email('Escribe un correo válido').trim().toLowerCase().max(160),
+    name: z.string().trim().min(2, 'Escribe tu nombre').max(80, 'El nombre es demasiado largo'),
+    email: z.email('Escribe un correo válido').trim().toLowerCase().max(160, 'El correo es demasiado largo'),
     phone: z.string().trim().regex(/^[+\d\s()-]{7,20}$/, 'Escribe un teléfono válido'),
   }),
   delivery: z
     .object({
       // Solo municipios del Quindío.
       city: z.enum(QUINDIO, { error: 'Elige un municipio del Quindío' }),
-      address: z.string().trim().min(5, 'Escribe la dirección completa').max(200),
-      notes: z.string().trim().max(300).optional(),
+      address: z.string().trim().min(5, 'Escribe la dirección completa').max(200, 'La dirección es demasiado larga'),
+      notes: z.string().trim().max(300, 'Las indicaciones de entrega son demasiado largas').optional(),
     })
     .optional(),
   // Autorización de tratamiento de datos (Ley 1581): obligatoria.
@@ -260,6 +266,10 @@ export async function setStatus(orderId: string, next: OrderStatus, message: str
     } else if (next === 'processing') {
       updates.reservedUntil = new Date(Date.now() + PROCESSING_HOLD_HOURS * 3600_000);
     } else if (next === 'refunded') {
+      // Si aún tenía unidades apartadas (pedido en revisión o sin confirmar), vuelven al inventario:
+      // con el dinero devuelto ya nada las va a reclamar.
+      await releaseStock(tx, o, message);
+      if (o.stockState === 'reserved') updates.stockState = 'released';
       await tx.update(schema.downloadGrant).set({ revokedAt: new Date() }).where(and(eq(schema.downloadGrant.orderId, o.id), isNull(schema.downloadGrant.revokedAt)));
       if (o.hasPhysical && o.fulfillment !== 'delivered') updates.fulfillment = 'canceled';
     }
@@ -437,7 +447,7 @@ export async function publicOrder(id: string, token: string) {
     hasDigital: o.hasDigital,
     city: o.city,
     // Correo parcialmente oculto: confirma a dónde llegó sin exponerlo completo.
-    email: o.email.replace(/^(.{2}).*(@.*)$/, '$1•••$2'),
+    email: o.email.replace(/^(.{1,2}).*(@.*)$/, '$1•••$2'),
     createdAt: o.createdAt,
   };
 }

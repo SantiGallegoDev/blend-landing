@@ -7,13 +7,14 @@ import { markCatalogChanged } from '../../../../../lib/catalog';
 import { can } from '../../../../../lib/guard';
 import { clientIp } from '../../../../../lib/ip';
 import { adminMediaUrl } from '../../../../../lib/media';
+import { isUuid } from '../../../../../lib/params';
 import { MAX_IMAGE_BYTES, storeImage } from '../../../../../lib/uploads';
 
 // Sube una o más fotos a un producto. Quedan con rol "galería" (o "tarjeta" si es la primera).
 export const POST: APIRoute = async ({ params, request, locals }) => {
   const user = locals.user;
   if (!user || !can(user.role, 'productos')) return Response.json({ error: 'Sin permiso.' }, { status: 403 });
-  const product = await db.query.product.findFirst({ where: eq(schema.product.id, params.id ?? '') });
+  const product = isUuid(params.id) ? await db.query.product.findFirst({ where: eq(schema.product.id, params.id) }) : undefined;
   if (!product) return Response.json({ error: 'El producto no existe.' }, { status: 404 });
 
   const form = await request.formData();

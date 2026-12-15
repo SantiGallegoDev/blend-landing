@@ -6,11 +6,12 @@ import { db, schema } from '../../../../db';
 import { requirePermission } from '../../../../lib/guard';
 import { formatCOP } from '../../../../lib/format';
 import { adminMediaUrl } from '../../../../lib/media';
+import { isUuid } from '../../../../lib/params';
 
 const denied = requirePermission(Astro, 'productos');
 if (denied) return denied;
 
-const b = await db.query.bundle.findFirst({ where: eq(schema.bundle.id, Astro.params.id ?? '') });
+const b = isUuid(Astro.params.id) ? await db.query.bundle.findFirst({ where: eq(schema.bundle.id, Astro.params.id) }) : undefined;
 if (!b) return new Response('No encontrado', { status: 404 });
 const chosen = new Map(
   (await db.select().from(schema.bundleVariant).where(eq(schema.bundleVariant.bundleId, b.id))).map((r) => [r.variantId, r.unitPrice]),

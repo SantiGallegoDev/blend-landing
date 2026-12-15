@@ -111,7 +111,8 @@ export async function publicCatalog() {
 
 // Stock en vivo: la web lo consulta al cargar, así el "Agotado" no espera a un build.
 // Se publica con tope (20): alcanza para limitar cantidades sin revelar el inventario real.
-const STOCK_CAP = 20;
+// La web trata el tope como "esa cantidad o más" (lo recibe en el mismo aviso).
+export const STOCK_CAP = 20;
 export async function publicStock() {
   const rows = await db
     .select({ id: schema.variant.id, stock: schema.variant.stock, trackStock: schema.variant.trackStock })

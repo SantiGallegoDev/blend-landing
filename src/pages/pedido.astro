@@ -30,7 +30,7 @@ import { waLink } from '../data/site';
 </style>
 
 <script>
-  import { clearCart } from '../scripts/cart';
+  import { clearCartForOrder } from '../scripts/cart';
 
   const root = document.querySelector<HTMLElement>('.order')!;
   const api = root.dataset.api;
@@ -107,7 +107,7 @@ import { waLink } from '../data/site';
       primary.href = '/carrito';
       primary.textContent = 'Volver al carrito';
     }
-    if (o.status === 'paid') clearCart();
+    if (o.status === 'paid' && id) clearCartForOrder(id);
   }
 
   async function load(attempt = 0) {

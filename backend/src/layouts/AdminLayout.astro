@@ -7,7 +7,7 @@ import { db, schema } from '../db';
 import { env } from '../env';
 import { roleLabel } from '../lib/format';
 import { can } from '../lib/guard';
-import { publishState } from '../lib/publish';
+import { publishFlash, publishState } from '../lib/publish';
 
 interface Props {
   title: string;
@@ -53,8 +53,7 @@ const secondary = all.slice(4);
 
 const isCurrent = (href: string) => (href === '/admin' ? path === href : path === href || path.startsWith(href + '/'));
 const moreActive = secondary.some((i) => isCurrent(i.href)) || path.startsWith('/admin/cuenta');
-const msg = Astro.url.searchParams.get('msg');
-const flash = msg ? { ok: Astro.url.searchParams.get('publicado') === '1', message: msg.slice(0, 200) } : null;
+const flash = publishFlash(Astro.url.searchParams);
 const publish = !bare && can(user?.role, 'productos') ? await publishState() : null;
 const initials = (user?.name ?? '?').split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
 const today = new Intl.DateTimeFormat('es-CO', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'America/Bogota' }).format(new Date());

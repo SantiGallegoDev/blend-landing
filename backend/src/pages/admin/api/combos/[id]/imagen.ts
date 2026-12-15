@@ -6,11 +6,12 @@ import { markCatalogChanged } from '../../../../../lib/catalog';
 import { can } from '../../../../../lib/guard';
 import { clientIp } from '../../../../../lib/ip';
 import { adminMediaUrl } from '../../../../../lib/media';
+import { isUuid } from '../../../../../lib/params';
 import { deleteFile } from '../../../../../lib/storage';
 import { MAX_IMAGE_BYTES, storeImage } from '../../../../../lib/uploads';
 
 async function load(id?: string) {
-  return db.query.bundle.findFirst({ where: eq(schema.bundle.id, id ?? '') });
+  return isUuid(id) ? db.query.bundle.findFirst({ where: eq(schema.bundle.id, id) }) : undefined;
 }
 
 // Sube (o reemplaza) la foto del combo.

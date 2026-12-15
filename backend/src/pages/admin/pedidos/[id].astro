@@ -6,12 +6,13 @@ import { db, schema } from '../../../db';
 import { can, requirePermission } from '../../../lib/guard';
 import { formatCOP, formatDate, fulfillmentLabel, orderStatusBadge, orderStatusLabel } from '../../../lib/format';
 import { orderNumber } from '../../../lib/orders';
+import { isUuid } from '../../../lib/params';
 
 const denied = requirePermission(Astro, 'pedidos');
 if (denied) return denied;
 
 const me = Astro.locals.user!;
-const o = await db.query.order.findFirst({ where: eq(schema.order.id, Astro.params.id ?? '') });
+const o = isUuid(Astro.params.id) ? await db.query.order.findFirst({ where: eq(schema.order.id, Astro.params.id) }) : undefined;
 if (!o) return new Response('No encontrado', { status: 404 });
 const items = await db.query.orderItem.findMany({ where: eq(schema.orderItem.orderId, o.id) });
 const events = await db

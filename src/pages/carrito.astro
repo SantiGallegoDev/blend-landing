@@ -159,7 +159,8 @@ const data = JSON.stringify({ api: API_URL ?? '', variants, bundles, delivery: d
 </style>
 
 <script>
-  import { readCart, setItemQty, removeBundle, onCartChange, type Cart } from '../scripts/cart';
+  import { readCart, saveCart, rememberOrder, setItemQty, removeBundle, onCartChange, type Cart } from '../scripts/cart';
+  import { loadStock } from '../scripts/stock';
 
   type Entry = { product: string; variant: string; price: number; digital: boolean; href: string; thumb: string | null; color: string };
   const data = JSON.parse(document.getElementById('cart-data')!.textContent!) as {
@@ -207,7 +208,10 @@ const data = JSON.stringify({ api: API_URL ?? '', variants, bundles, delivery: d
   }
 
   function render() {
-    const cart = clean(readCart());
+    const stored = readCart();
+    const cart = clean(stored);
+    // Lo retirado también sale del carrito guardado: si no, el contador del menú lo sigue sumando.
+    if (cart.items.length !== stored.items.length || cart.bundles.length !== stored.bundles.length) saveCart(cart);
     const empty = cart.items.length === 0 && cart.bundles.length === 0;
     root.querySelector<HTMLElement>('.cart-empty')!.hidden = !empty;
     root.querySelector<HTMLElement>('.cart-grid')!.hidden = empty;
@@ -287,11 +291,17 @@ const data = JSON.stringify({ api: API_URL ?? '', variants, bundles, delivery: d
   onCartChange(render);
 
   if (enabled && data.api) {
-    fetch(`${data.api}/api/stock`)
-      .then((r) => r.json())
-      .then((r) => { stock = r.stock ?? {}; render(); })
-      .catch(() => {});
+    loadStock(data.api).then((s) => {
+      if (!s) return;
+      stock = s;
+      render();
+    });
   }
+
+  // Fallo al iniciar el pago con un mensaje pensado para el comprador.
+  class CheckoutFailed extends Error {}
+  const RETRY = 'No se pudo iniciar el pago. Inténtalo de nuevo en unos minutos.';
+  const OFFLINE = 'No pudimos conectar con el servidor de pagos. Revisa tu conexión a internet e inténtalo de nuevo.';
 
   form?.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -315,14 +325,18 @@ const data = JSON.stringify({ api: API_URL ?? '', variants, bundles, delivery: d
           delivery: physical ? { city: f.get('city'), address: f.get('address'), notes: f.get('notes') || undefined } : undefined,
           consent: f.get('consent') === 'on',
         }),
+      }).catch(() => {
+        throw new CheckoutFailed(OFFLINE);
       });
-      const body = await res.json();
-      if (!res.ok) throw new Error(body.issues?.[0]?.message ?? body.error ?? 'No se pudo iniciar el pago.');
-      // El carrito se vacía cuando el pedido queda pagado (página /pedido).
-      try { sessionStorage.setItem('blend.lastOrder', JSON.stringify({ id: body.id, token: body.token })); } catch {}
+      // Una caída del servidor puede responder una página de error en vez de datos.
+      const body = await res.json().catch(() => null);
+      if (!res.ok || !body?.checkoutUrl) throw new CheckoutFailed(body?.issues?.[0]?.message ?? body?.error ?? RETRY);
+      // El carrito se vacía cuando este pedido queda pagado (página /pedido).
+      rememberOrder(body.id);
       location.assign(body.checkoutUrl);
     } catch (err) {
-      errorBox.textContent = err instanceof Error ? err.message : 'No se pudo iniciar el pago.';
+      // Solo se muestran mensajes escritos para el comprador, nunca el error interno del navegador.
+      errorBox.textContent = err instanceof CheckoutFailed ? err.message : RETRY;
       errorBox.hidden = false;
       button.disabled = false;
       button.textContent = 'Ir a pagar';

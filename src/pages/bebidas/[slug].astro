@@ -480,7 +480,9 @@ if (d.price) {
         if (barCta) barCta.textContent = soldOut ? 'Agotado' : 'Agregar';
         if (low) {
           low.hidden = !(stock && !chosen?.dataset.bundle && max > 0 && max <= 5);
-          low.textContent = max === 1 ? 'Queda 1 lata.' : `Quedan ${max} latas.`;
+          // Solo la presentación en lata habla de latas; el litro y las demás, de unidades.
+          const [one, many] = !chosen || chosen.value === 'lata' ? ['lata', 'latas'] : ['unidad', 'unidades'];
+          low.textContent = max === 1 ? `Queda 1 ${one}.` : `Quedan ${max} ${many}.`;
         }
       }
       if (total && unit) {

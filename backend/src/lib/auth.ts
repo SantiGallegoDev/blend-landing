@@ -1,8 +1,8 @@
 // Autenticación del panel: contraseña (argon2) + TOTP obligatorio, o passkey.
 // No hay registro público: las cuentas nacen de una invitación o del script create-owner.
-import { betterAuth } from 'better-auth';
+import { betterAuth, type BetterAuthPlugin } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
-import { APIError, createAuthMiddleware, isAPIError } from 'better-auth/api';
+import { APIError, createAuthMiddleware, getSessionFromCtx, isAPIError } from 'better-auth/api';
 import { twoFactor } from 'better-auth/plugins/two-factor';
 import { passkey } from '@better-auth/passkey';
 import { hash, verify } from '@node-rs/argon2';
@@ -57,8 +57,62 @@ const AUDITED_PATHS: Record<string, string> = {
   '/two-factor/generate-backup-codes': 'auth.backup_codes',
   '/passkey/verify-registration': 'auth.passkey_add',
   '/passkey/delete-passkey': 'auth.passkey_delete',
-  '/sign-out': 'auth.logout',
 };
+
+// Rutas que pueden dejar una sesión abierta: contraseña (con navegador de confianza), código 2FA y passkey.
+const LOGIN_PATHS = new Set([
+  '/sign-in/email',
+  '/two-factor/verify-totp',
+  '/two-factor/verify-backup-code',
+  '/two-factor/verify-otp',
+  '/passkey/verify-authentication',
+]);
+
+// Deja constancia de un inicio de sesión y avisa por correo si el dispositivo es nuevo.
+async function onLogin(session: { id: string; userId: string; userAgent?: string | null; ipAddress?: string | null }) {
+  await audit({ userId: session.userId, action: 'auth.login', entity: 'session', entityId: session.id, ip: session.ipAddress });
+  const fp = fingerprint(session.userAgent);
+  const known = await db
+    .insert(schema.knownDevice)
+    .values({ userId: session.userId, fingerprint: fp })
+    .onConflictDoUpdate({
+      target: [schema.knownDevice.userId, schema.knownDevice.fingerprint],
+      set: { lastSeenAt: sql`now()` },
+    })
+    .returning({ fresh: sql<boolean>`xmax = 0` });
+  const isNewDevice = known[0]?.fresh;
+  const priorDevices = await db.$count(schema.knownDevice, eq(schema.knownDevice.userId, session.userId));
+  if (!isNewDevice || priorDevices <= 1) return;
+  const u = await db.query.user.findFirst({ where: eq(schema.user.id, session.userId) });
+  if (!u) return;
+  const mail = newDeviceEmail({
+    name: u.name,
+    device: deviceName(session.userAgent),
+    ip: session.ipAddress ?? 'desconocida',
+    when: new Date().toLocaleString('es-CO', { timeZone: 'America/Bogota', dateStyle: 'long', timeStyle: 'short' }),
+    accountUrl: `${env.ADMIN_ORIGIN}/admin/cuenta`,
+  });
+  await sendMail({ to: u.email, subject: mail.subject, text: mail.text, html: mail.html }).catch((err) => console.error('aviso de inicio de sesión', err instanceof Error ? err.message : err));
+}
+
+// El inicio de sesión se registra cuando de verdad queda una sesión abierta. Va como plugin y al final de
+// la lista: los hooks de los plugins corren en orden, y el de 2FA borra la sesión temporal que crea la
+// contraseña mientras falta el código (deja newSession en null). Así la contraseña sola no cuenta.
+const loginAudit = {
+  id: 'blend-login-audit',
+  hooks: {
+    after: [
+      {
+        matcher: (ctx) => LOGIN_PATHS.has(ctx.path ?? ''),
+        handler: createAuthMiddleware(async (ctx) => {
+          const opened = ctx.context.newSession;
+          if (!opened || isAPIError(ctx.context.returned)) return;
+          await onLogin(opened.session);
+        }),
+      },
+    ],
+  },
+} satisfies BetterAuthPlugin;
 
 const fingerprint = (userAgent?: string | null) =>
   createHash('sha256').update(userAgent ?? 'desconocido').digest('hex');
@@ -135,12 +189,19 @@ export const auth = betterAuth({
       rpName: 'Blend Admin',
       origin: env.ADMIN_ORIGIN,
     }),
+    loginAudit,
   ],
   hooks: {
     before: createAuthMiddleware(async (ctx) => {
       // El 2FA es obligatorio: no se puede apagar desde el panel.
       if (ctx.path === '/two-factor/disable') {
         throw new APIError('FORBIDDEN', { message: 'La verificación en dos pasos es obligatoria.' });
+      }
+      // El cierre de sesión se registra antes de cerrarla: después ya no se sabe de quién era.
+      if (ctx.path === '/sign-out') {
+        const current = await getSessionFromCtx(ctx).catch(() => null);
+        if (current) await audit({ userId: current.user.id, action: 'auth.logout', entity: 'user', ip: clientIp(ctx.request) ?? current.session.ipAddress });
+        return;
       }
       if (ctx.path !== '/sign-in/email') return;
       const email = String(ctx.body?.email ?? '').trim().toLowerCase();
@@ -175,33 +236,6 @@ export const auth = betterAuth({
         before: async (session) => {
           const u = await db.query.user.findFirst({ where: eq(schema.user.id, session.userId) });
           if (!u || u.disabled) throw new APIError('FORBIDDEN', { message: 'Cuenta desactivada.' });
-        },
-        after: async (session) => {
-          await audit({ userId: session.userId, action: 'auth.login', entity: 'session', entityId: session.id, ip: session.ipAddress });
-          const fp = fingerprint(session.userAgent);
-          const known = await db
-            .insert(schema.knownDevice)
-            .values({ userId: session.userId, fingerprint: fp })
-            .onConflictDoUpdate({
-              target: [schema.knownDevice.userId, schema.knownDevice.fingerprint],
-              set: { lastSeenAt: sql`now()` },
-            })
-            .returning({ fresh: sql<boolean>`xmax = 0` });
-          const isNewDevice = known[0]?.fresh;
-          const priorDevices = await db.$count(schema.knownDevice, eq(schema.knownDevice.userId, session.userId));
-          if (isNewDevice && priorDevices > 1) {
-            const u = await db.query.user.findFirst({ where: eq(schema.user.id, session.userId) });
-            if (u) {
-              const mail = newDeviceEmail({
-                name: u.name,
-                device: deviceName(session.userAgent),
-                ip: session.ipAddress ?? 'desconocida',
-                when: new Date().toLocaleString('es-CO', { timeZone: 'America/Bogota', dateStyle: 'long', timeStyle: 'short' }),
-                accountUrl: `${env.ADMIN_ORIGIN}/admin/cuenta`,
-              });
-              await sendMail({ to: u.email, subject: mail.subject, text: mail.text, html: mail.html }).catch((err) => console.error('aviso de inicio de sesión', err instanceof Error ? err.message : err));
-            }
-          }
         },
       },
     },

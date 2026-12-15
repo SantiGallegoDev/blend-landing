@@ -6,11 +6,12 @@ import { imageRoles } from '../../../db/schema';
 import { requirePermission } from '../../../lib/guard';
 import { roleImageLabel } from '../../../lib/format';
 import { adminMediaUrl } from '../../../lib/media';
+import { isUuid } from '../../../lib/params';
 
 const denied = requirePermission(Astro, 'productos');
 if (denied) return denied;
 
-const p = await db.query.product.findFirst({ where: eq(schema.product.id, Astro.params.id ?? '') });
+const p = isUuid(Astro.params.id) ? await db.query.product.findFirst({ where: eq(schema.product.id, Astro.params.id) }) : undefined;
 if (!p) return new Response('No encontrado', { status: 404 });
 const variants = await db.query.variant.findMany({ where: eq(schema.variant.productId, p.id), orderBy: [asc(schema.variant.sortOrder)] });
 const images = await db.query.productImage.findMany({ where: eq(schema.productImage.productId, p.id), orderBy: [asc(schema.productImage.sortOrder)] });

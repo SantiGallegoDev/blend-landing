@@ -57,6 +57,39 @@ export function clearCart() {
   write({ items: [], bundles: [] });
 }
 
+// Guarda el carrito ya depurado (por ejemplo, sin productos que salieron del catálogo).
+export function saveCart(cart: Cart) {
+  write(cart);
+}
+
+// Pedidos que salieron del carrito de este navegador y aún no se confirman. Solo ids: sin datos del cliente.
+const ORDERS_KEY = 'blend.orders.v1';
+
+function startedOrders(): string[] {
+  try {
+    const ids = JSON.parse(localStorage.getItem(ORDERS_KEY) ?? '[]');
+    return Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export function rememberOrder(id: string) {
+  try {
+    localStorage.setItem(ORDERS_KEY, JSON.stringify([...startedOrders().filter((x) => x !== id), id].slice(-5)));
+  } catch {}
+}
+
+// Al confirmarse el pago de un pedido que salió de este carrito, el carrito se vacía una sola vez:
+// reabrir después la página de ese pedido no toca un carrito nuevo.
+export function clearCartForOrder(id: string) {
+  if (!startedOrders().includes(id)) return;
+  try {
+    localStorage.removeItem(ORDERS_KEY);
+  } catch {}
+  clearCart();
+}
+
 export function cartCount(cart = readCart()) {
   return cart.items.reduce((s, i) => s + i.qty, 0) + cart.bundles.length;
 }

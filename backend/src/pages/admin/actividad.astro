@@ -5,12 +5,13 @@ import { db, schema } from '../../db';
 import { requirePermission } from '../../lib/guard';
 import { formatDate } from '../../lib/format';
 import { actionLabel } from '../../lib/audit-labels';
+import { positiveInt } from '../../lib/params';
 
 const denied = requirePermission(Astro, 'actividad');
 if (denied) return denied;
 
 const PAGE = 50;
-const before = Number(Astro.url.searchParams.get('antes')) || null;
+const before = positiveInt(Astro.url.searchParams.get('antes'));
 
 const rows = await db
   .select({ log: schema.auditLog, name: schema.user.name, email: schema.user.email })

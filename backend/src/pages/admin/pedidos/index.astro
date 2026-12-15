@@ -7,6 +7,7 @@ import { requirePermission } from '../../../lib/guard';
 import { formatCOP, formatDate, fulfillmentLabel, orderStatusBadge, orderStatusLabel } from '../../../lib/format';
 import { paymentsConfigured } from '../../../lib/mercadopago';
 import { orderNumber } from '../../../lib/orders';
+import { positiveInt, searchText } from '../../../lib/params';
 
 const denied = requirePermission(Astro, 'pedidos');
 if (denied) return denied;
@@ -14,8 +15,8 @@ if (denied) return denied;
 const PAGE = 50;
 const q = Astro.url.searchParams;
 const view = q.get('vista') ?? 'activos';
-const search = (q.get('q') ?? '').trim().slice(0, 80);
-const before = Number(q.get('antes')) || null;
+const search = searchText(q.get('q'));
+const before = positiveInt(q.get('antes'));
 
 // Vistas rápidas: lo que hay que atender primero.
 const views: Record<string, { label: string; where?: SQL }> = {
@@ -29,9 +30,9 @@ const views: Record<string, { label: string; where?: SQL }> = {
   todos: { label: 'Todos' },
 };
 const current = views[view] ?? views.activos;
-const number = Number(search.replace(/^BLD-/i, ''));
+const number = positiveInt(search.replace(/^BLD-/i, ''));
 const searchWhere = search
-  ? or(ilike(schema.order.customerName, `%${search}%`), ilike(schema.order.email, `%${search}%`), ilike(schema.order.phone, `%${search}%`), ...(Number.isInteger(number) && number > 0 ? [eq(schema.order.number, number)] : []))
+  ? or(ilike(schema.order.customerName, `%${search}%`), ilike(schema.order.email, `%${search}%`), ilike(schema.order.phone, `%${search}%`), ...(number ? [eq(schema.order.number, number)] : []))
   : undefined;
 
 const rows = await db
