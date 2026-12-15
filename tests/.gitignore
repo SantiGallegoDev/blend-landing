@@ -1,0 +1,7 @@
+node_modules
+.run
+test-results
+playwright-report
+
+# Los PDF de prueba son archivos falsos de 600 bytes; la regla general del repo ignora *.pdf
+!fixtures/*.pdf

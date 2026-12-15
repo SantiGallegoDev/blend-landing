@@ -1,0 +1,29 @@
+{
+  "name": "blend-tests",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "description": "Pruebas automatizadas de Blend: API, pagos, web y panel. Todo corre en local contra simuladores.",
+  "scripts": {
+    "test": "playwright test",
+    "test:api": "playwright test --project=api",
+    "test:web": "playwright test --project=web",
+    "test:admin": "playwright test --project=admin",
+    "report": "playwright show-report .run/slot-0/report",
+    "env": "tsx setup/standalone.ts",
+    "env:stop": "tsx setup/stop.ts",
+    "test:prod": "playwright test -c playwright.prod.config.ts"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.0",
+    "@types/node": "^26.6.5",
+    "embedded-postgres": "17.12.0-beta.19",
+    "otpauth": "^9.6.0",
+    "postgres": "^3.4.9",
+    "tsx": "^4.23.15",
+    "typescript": "^6.0.3"
+  }
+}
