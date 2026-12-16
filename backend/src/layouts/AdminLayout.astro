@@ -1,17 +1,16 @@
 ---
 import '../styles/admin.css';
-import { and, eq, inArray } from 'drizzle-orm';
 import logo from '../assets/logo-blend.svg';
 import Icon, { type IconName } from '../components/Icon.astro';
-import { db, schema } from '../db';
 import { env } from '../env';
 import { roleLabel } from '../lib/format';
 import { can } from '../lib/guard';
+import { countToShip } from '../lib/order-views';
 import { publishFlash, publishState } from '../lib/publish';
 
 interface Props {
   title: string;
-  // Pantallas sin menú: login, activación de 2FA, invitación.
+  // Pantallas sin menú: entrada, activación de la verificación en dos pasos, invitación.
   bare?: boolean;
 }
 
@@ -20,9 +19,8 @@ const user = Astro.locals.user;
 const path = Astro.url.pathname.replace(/\/$/, '');
 
 type Item = { href: string; label: string; icon: IconName; show: boolean; count?: number };
-const toShip = !bare && can(user?.role, 'pedidos')
-  ? await db.$count(schema.order, and(eq(schema.order.status, 'paid'), inArray(schema.order.fulfillment, ['pending', 'preparing'])))
-  : 0;
+// El mismo número que muestran el inicio y la pestaña "Por despachar".
+const toShip = !bare && can(user?.role, 'pedidos') ? await countToShip() : 0;
 
 const allGroups: { title: string; items: Item[] }[] = [
   {
@@ -125,21 +123,24 @@ const today = new Intl.DateTimeFormat('es-CO', { weekday: 'long', day: 'numeric'
             <a href="/admin" class="brand brand-mobile"><img src={logo.src} alt="Blend" width="78" height="24" /></a>
             <p class="today">{today}</p>
             <div class="top-actions">
-              {publish?.pending && (
-                <form method="post" action="/admin/publicar" class="publish" title="Hay cambios del catálogo que la web todavía no muestra">
-                  <input type="hidden" name="back" value={path} />
-                  <button type="submit" class="publish-btn">
-                    <span class="pulse" aria-hidden="true"></span>
-                    <Icon name="sparkle" size={16} />
-                    <span>Publicar cambios</span>
-                  </button>
-                </form>
-              )}
               <a href="/admin/cuenta" class="avatar avatar-mobile" aria-label="Mi cuenta">{initials}</a>
             </div>
           </header>
 
           <main class="content">
+            {publish?.pending && (
+              <form method="post" action="/admin/publicar" class="pending-bar" aria-label="Cambios sin publicar">
+                <input type="hidden" name="back" value={path} />
+                <p class="pending-text">
+                  <span class="pulse" aria-hidden="true"></span>
+                  <span><strong>Hay cambios sin publicar.</strong> La web todavía muestra la versión anterior.</span>
+                </p>
+                <button type="submit" class="publish-btn">
+                  <Icon name="sparkle" size={16} />
+                  <span>Publicar cambios</span>
+                </button>
+              </form>
+            )}
             {flash && <p class:list={['alert', flash.ok ? 'alert-ok' : 'alert-bad']} role="status">{flash.message}</p>}
             <slot />
           </main>
@@ -173,7 +174,7 @@ const today = new Intl.DateTimeFormat('es-CO', { weekday: 'long', day: 'numeric'
 </html>
 
 <style>
-  /* ── Pantallas sin menú (login, 2FA, invitación) ── */
+  /* ── Pantallas sin menú (entrada, verificación en dos pasos, invitación) ── */
   .bare-main {
     min-height: 100dvh;
     display: grid;
@@ -342,11 +343,38 @@ const today = new Intl.DateTimeFormat('es-CO', { weekday: 'long', day: 'numeric'
   @media (max-width: 1023px) { .today { display: none; } }
   .top-actions { margin-left: auto; display: flex; align-items: center; gap: 12px; }
   .avatar-mobile { width: 34px; height: 34px; font-size: 12px; }
+
+  /* ── Aviso fijo: hay cambios guardados que la web todavía no muestra ── */
+  .pending-bar {
+    position: sticky;
+    top: 12px;
+    z-index: 15;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 16px;
+    padding: 10px 10px 10px 16px;
+    border-radius: 20px;
+    background: #FBEED3;
+    border: 1px solid rgba(138, 90, 18, .22);
+    box-shadow: 0 12px 28px -18px rgba(42, 37, 32, .55);
+  }
+  /* En el celular queda justo debajo de la barra superior, que también se queda fija. */
+  @media (max-width: 1023px) { .pending-bar { top: 70px; } }
+  .pending-text { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 14px; line-height: 1.35; color: var(--warn); }
+  .pending-text strong { font-weight: 600; }
+  @media (max-width: 520px) {
+    .pending-bar { padding: 8px 8px 8px 12px; border-radius: 18px; }
+    .pending-text { font-size: 12.5px; }
+    .pending-text strong { display: block; font-size: 13.5px; }
+  }
   .publish-btn {
     position: relative;
+    flex: none;
     display: inline-flex;
     align-items: center;
     gap: 8px;
+    min-height: 44px;
     padding: 9px 16px 9px 14px;
     border-radius: 999px;
     border: 1px solid rgba(255, 255, 255, .6);
@@ -360,12 +388,13 @@ const today = new Intl.DateTimeFormat('es-CO', { weekday: 'long', day: 'numeric'
     transition: transform .2s var(--ease), box-shadow .2s var(--ease);
   }
   .publish-btn:hover { transform: translateY(-1px); box-shadow: 0 1px 0 rgba(255, 255, 255, .2) inset, 0 14px 28px -12px rgba(42, 37, 32, .9); }
-  .pulse { width: 8px; height: 8px; border-radius: 50%; background: #F2B66B; box-shadow: 0 0 0 0 rgba(242, 182, 107, .7); }
+  .pulse { flex: none; width: 9px; height: 9px; border-radius: 50%; background: #E39A2C; box-shadow: 0 0 0 0 rgba(227, 154, 44, .7); }
   @media (prefers-reduced-motion: no-preference) {
     .pulse { animation: pulse 2s infinite; }
   }
-  @keyframes pulse { 70% { box-shadow: 0 0 0 8px rgba(242, 182, 107, 0); } 100% { box-shadow: 0 0 0 0 rgba(242, 182, 107, 0); } }
-  @media (max-width: 520px) { .publish-btn span:last-child { display: none; } .publish-btn { padding: 9px 12px; } }
+  @keyframes pulse { 70% { box-shadow: 0 0 0 8px rgba(227, 154, 44, 0); } 100% { box-shadow: 0 0 0 0 rgba(227, 154, 44, 0); } }
+  /* En pantallas angostas el botón conserva su texto: sin la palabra "Publicar" no se entiende. */
+  @media (max-width: 520px) { .publish-btn { padding: 9px 14px 9px 12px; font-size: 13.5px; } }
 
   /* ── Contenido ── */
   .content {
@@ -377,6 +406,8 @@ const today = new Intl.DateTimeFormat('es-CO', { weekday: 'long', day: 'numeric'
     align-content: start;
   }
   @media (max-width: 1023px) { .content { padding-bottom: 120px; } }
+  /* El contenido nunca ensancha la página: lo que no cabe se acomoda adentro. */
+  .content > :global(*) { min-width: 0; }
 
   /* ── Barra inferior (celular) ── */
   .tabbar {

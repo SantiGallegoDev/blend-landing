@@ -1,15 +1,16 @@
 // Productos y combos en el panel: lista, edición, publicar/despublicar, variantes, fotos, PDF de e-books
 // y combos. Todo lo que se cambia se comprueba también desde afuera: catálogo público y cobro.
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect, test, type APIRequestContext, type Page, type Route } from '@playwright/test';
 import { API_ORIGIN, OWNER_STATE, STORAGE_DIR, TESTS_DIR } from '../setup/env';
 import {
-  actionError, auditMark, auditSince, callAction, catalogSnapshot, ensureOwnerState, formatCOP, ownerApi, ownerRow, panelUpload, restoreCatalog, restoreStock,
+  actionError, auditMark, auditSince, callAction, catalogSnapshot, ensureOwnerState, formatCOP, ownerApi, ownerRow, pageAs, panelApi, panelUpload, restoreCatalog, restoreStock,
   stockSnapshot, type CatalogSnapshot, type StockSnapshot,
 } from '../helpers/admin';
 import { db, sql } from '../helpers/db';
 import { linksIn, waitForEmail } from '../helpers/log';
+import { mocks } from '../helpers/mocks';
 import { customer, lata, litro, paidOrder, postCheckout, randomIp, seed, sixPack, startOrder } from '../helpers/shop';
 
 const fixture = (name: string) => resolve(TESTS_DIR, 'fixtures', name);
@@ -44,6 +45,10 @@ const variantsOf = (productId: string) => sql<any[]>`select * from variant where
 const imagesOf = (productId: string) => sql<any[]>`select * from product_image where product_id = ${productId} order by sort_order`;
 const bundleById = async (id: string) => (await sql<any[]>`select * from bundle where id = ${id}`)[0];
 const stored = (key: string) => existsSync(resolve(STORAGE_DIR, key));
+// Todo lo que hay guardado como foto pública (para comprobar que un intento fallido no dejó nada).
+const mediaFiles = () => (existsSync(resolve(STORAGE_DIR, 'media')) ? readdirSync(resolve(STORAGE_DIR, 'media')).sort() : []);
+const SESSION_CLOSED = 'Tu sesión se cerró. Entra de nuevo y vuelve a guardar.';
+const markPublished = () => sql`insert into setting (key, value) values ('published_at', ${sql.json(new Date().toISOString())}) on conflict (key) do update set value = excluded.value`;
 const checkoutError = async (request: APIRequestContext, body: Parameters<typeof postCheckout>[1]) => {
   const res = await postCheckout(request, { consent: true, customer: customer('catalogo'), delivery: { city: 'Armenia', address: 'Calle 10 # 14-25' }, ...(body as object) });
   return { status: res.status(), error: ((await res.json()) as { error?: string }).error };
@@ -150,7 +155,7 @@ test.describe('lista de productos', () => {
     await expect(page).toHaveURL(/\/admin\/productos\/[0-9a-f-]{36}$/);
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Té Frío de Maracuyá');
     await expect(statusSelect(page)).toHaveValue('draft');
-    await expect(field(page, 'Slug (URL)')).toHaveValue('te-frio-de-maracuya');
+    await expect(field(page, 'Dirección en la web')).toHaveValue('te-frio-de-maracuya');
 
     const drink = await productBySlug('te-frio-de-maracuya');
     expect(page.url()).toContain(drink.id);
@@ -264,13 +269,13 @@ test.describe('editar un producto', () => {
     await saveFails(page, 'El precio va en pesos, sin decimales');
     await price.fill('10000');
 
-    await field(page, 'Slug (URL)').fill('detox');
-    await saveFails(page, 'El slug "detox" ya lo usa Detox.');
-    await field(page, 'Slug (URL)').fill('Café Frío');
-    await saveFails(page, 'Solo minúsculas, números y guiones (ej. pink-cloud)');
-    await field(page, 'Slug (URL)').fill('a');
-    await saveFails(page, 'El slug debe tener al menos 2 caracteres');
-    await field(page, 'Slug (URL)').fill(p.slug);
+    await field(page, 'Dirección en la web').fill('detox');
+    await saveFails(page, 'La dirección en la web “detox” ya la usa Detox. Escribe una distinta.');
+    await field(page, 'Dirección en la web').fill('Café Frío');
+    await saveFails(page, 'La dirección en la web solo lleva minúsculas, números y guiones, sin espacios ni tildes (ej. pink-cloud)');
+    await field(page, 'Dirección en la web').fill('a');
+    await saveFails(page, 'La dirección en la web debe tener al menos 2 letras');
+    await field(page, 'Dirección en la web').fill(p.slug);
 
     await stockInput.fill('-1');
     await saveFails(page, 'El stock no puede ser negativo');
@@ -283,7 +288,7 @@ test.describe('editar un producto', () => {
     const drinkId = await createDraft('drink', 'Bebida sin fotos');
     await openProduct(page, drinkId);
     await statusSelect(page).selectOption('active');
-    await saveFails(page, 'Para publicar la bebida marca una foto con el rol "Tarjeta".');
+    await saveFails(page, 'Para publicar la bebida necesita una foto marcada como “Tarjeta” (es la que sale en el catálogo).');
 
     const ebook = await productBySlug('borrador-02');
     expect(ebook.file_key).toBeNull();
@@ -316,7 +321,7 @@ test.describe('variantes', () => {
     await page.getByRole('button', { name: 'Agregar variante' }).click();
     const added = variantRows(page).last();
     await inRow(added, 'Nombre de la variante').fill('Botella de prueba');
-    await inRow(added, 'SKU').fill('americano-botella');
+    await inRow(added, 'Código interno (opcional)').fill('americano-botella');
     await inRow(added, 'Precio').fill('24000');
     await inRow(added, 'Stock').fill('7');
     await inRow(added, 'Alerta de stock bajo').fill('2');
@@ -399,7 +404,7 @@ test.describe('variantes', () => {
     await db.setStock(v.id, 2);
     await inRow(variantRows(page).first(), 'Stock').fill(String(before - 7));
     await field(page, 'Nombre').fill('No debe guardarse');
-    await saveFails(page, 'El stock cambió mientras editabas (entró una venta). Recarga la página y vuelve a intentarlo.');
+    await saveFails(page, 'Las unidades cambiaron mientras editabas (entró una venta). Recarga la página y vuelve a intentarlo.');
     expect(await db.stock(v.id)).toBe(2);
     expect((await productById(p.id)).name).toBe('Americano Ice');
   });
@@ -460,13 +465,14 @@ test.describe('fotos', () => {
     await openProduct(page, id);
 
     await page.locator('#upload-images').setInputFiles(fixture('no-es-imagen.png'));
-    await expect(page.locator('#upload-status')).toContainText('no-es-imagen.png:');
+    // El aviso va en español y dice qué archivo fue (antes salía el error en inglés de la librería de imágenes).
+    await expect(page.locator('#upload-status')).toHaveText('«no-es-imagen.png» no se pudo leer: el archivo está dañado o no es una foto. Usa JPG, PNG, WebP o AVIF.');
     await page.locator('#upload-images').setInputFiles(fixture('animacion.gif'));
-    await expect(page.locator('#upload-status')).toHaveText('animacion.gif: Formato de imagen no soportado. Usa JPG, PNG, WebP o AVIF.');
+    await expect(page.locator('#upload-status')).toHaveText('«animacion.gif» tiene un formato que no se acepta. Usa JPG, PNG, WebP o AVIF.');
     await expect(imageCards(page)).toHaveCount(0);
 
     const upload = (name: string, body: Buffer, type = 'image/jpeg') => panelUpload(`/admin/api/productos/${id}/imagenes`, [{ field: 'files', name, type, body }], { state: OWNER_STATE });
-    expect(await upload('grande.jpg', Buffer.alloc(20 * 1024 * 1024 + 1, 1))).toEqual({ status: 413, body: { error: 'grande.jpg pesa más de 20 MB.' } });
+    expect(await upload('grande.jpg', Buffer.alloc(20 * 1024 * 1024 + 1, 1))).toEqual({ status: 413, body: { error: '«grande.jpg» pesa más de 20 MB.' } });
     expect(await upload('vacia.jpg', Buffer.alloc(0))).toEqual({ status: 400, body: { error: 'No llegó ninguna foto.' } });
     // Un PDF con nombre de foto tampoco pasa.
     expect((await upload('disfrazado.jpg', readFileSync(fixture('ebook.pdf')))).status).toBe(400);
@@ -627,9 +633,9 @@ test.describe('combos', () => {
     await page.getByLabel('Precio de la caja (COP)').fill('42000');
     await page.getByLabel('Unidades por caja').fill('1');
     await saveFails(page, 'Mínimo 2 unidades');
-    await page.getByLabel('Slug (URL)').fill('Six Pack!');
+    await page.getByLabel('Dirección en la web').fill('Six Pack!');
     await page.getByLabel('Unidades por caja').fill('6');
-    await saveFails(page, 'Solo minúsculas, números y guiones (ej. pink-cloud)');
+    await saveFails(page, 'La dirección en la web solo lleva minúsculas, números y guiones, sin espacios ni tildes (ej. pink-cloud)');
 
     // Nada de lo rechazado se guardó: sigue inactivo, con su precio y sus tres sabores.
     expect(await bundleById(six.id)).toMatchObject({ active: false, price: six.price, size: 6, slug: 'six-pack-flow' });
@@ -684,7 +690,7 @@ test.describe('combos', () => {
 
     const order = await startOrder(request, { bundles: [{ bundleId: id, picks: [{ variantId: latte.id, qty: 3 }, { variantId: americano.id, qty: 1 }] }] });
     expect((await db.order(order.id)).subtotal).toBe(3 * 9000 + 8000);
-    expect(await db.items(order.id)).toMatchObject([{ name: 'Caja de cafés de prueba', variant_name: '3× Latte Ice, 1× Americano Ice', unit_price: 35000, quantity: 1 }]);
+    expect(await db.items(order.id)).toMatchObject([{ name: 'Caja de cafés de prueba', variant_name: '3 × Latte Ice, 1 × Americano Ice', unit_price: 35000, quantity: 1 }]);
     expect(await checkoutError(request, { bundles: [{ bundleId: id, picks: [{ variantId: latte.id, qty: 3 }] }] })).toEqual({ status: 400, error: 'Caja de cafés de prueba lleva exactamente 4 unidades.' });
     expect(await checkoutError(request, { bundles: [{ bundleId: id, picks: [{ variantId: litro('detox').id, qty: 4 }] }] })).toEqual({ status: 400, error: 'Ese sabor no se puede elegir en Caja de cafés de prueba.' });
   });
@@ -733,5 +739,167 @@ test.describe('combos', () => {
     expect(stored(withPhoto.image_key)).toBe(false);
     expect((await catalog(request)).bundles.find((x) => x.id === six.id)!.image).toBeNull();
     expect((await auditSince(mark)).map((l) => l.action).filter((a) => a.startsWith('bundle.image'))).toEqual(['bundle.image_upload', 'bundle.image_delete']);
+  });
+});
+
+// Auditoría del 15 dic 2026 (P3, P4 y P5): subir varias fotos podía dejar "la mitad" guardada sin avisar,
+// "Guardar cambios" borraba las fotos que la página no conocía, y con la sesión vencida el editor decía
+// "Guardado." sin haber guardado nada.
+test.describe('guardar y subir sin sorpresas', () => {
+  test('si una foto del grupo no sirve no se guarda ninguna, y el aviso dice cuál fue', async ({ page }) => {
+    const id = await createDraft('drink', 'Bebida con grupo de fotos');
+    const mark = await auditMark();
+    const before = mediaFiles();
+    await openProduct(page, id);
+
+    await page.locator('#upload-images').setInputFiles([fixture('foto.jpg'), fixture('no-es-imagen.png'), fixture('recorte.png')]);
+    await expect(page.locator('#upload-status')).toHaveText(
+      '«no-es-imagen.png» no se pudo leer: el archivo está dañado o no es una foto. Usa JPG, PNG, WebP o AVIF. No se subió ninguna foto: quita esa o cámbiala y súbelas de nuevo.',
+    );
+    await expect(imageCards(page)).toHaveCount(0);
+    expect(await imagesOf(id)).toHaveLength(0);
+    expect(mediaFiles()).toEqual(before);
+    expect(await auditSince(mark, 'product.images_upload')).toHaveLength(0);
+
+    // Una de más de 20 MB tampoco deja entrar a las demás.
+    const mixed = await panelUpload(
+      `/admin/api/productos/${id}/imagenes`,
+      [
+        { field: 'files', name: 'foto.jpg', type: 'image/jpeg', body: readFileSync(fixture('foto.jpg')) },
+        { field: 'files', name: 'grande.jpg', type: 'image/jpeg', body: Buffer.alloc(20 * 1024 * 1024 + 1, 1) },
+      ],
+      { state: OWNER_STATE },
+    );
+    expect(mixed).toEqual({ status: 413, body: { error: '«grande.jpg» pesa más de 20 MB. No se subió ninguna foto: quita esa o cámbiala y súbelas de nuevo.' } });
+    expect(await imagesOf(id)).toHaveLength(0);
+    expect(mediaFiles()).toEqual(before);
+
+    // Con las que sí sirven entran todas de una: se pintan, quedan en el registro y hay cambios por publicar.
+    await markPublished();
+    await page.locator('#upload-images').setInputFiles([fixture('foto.jpg'), fixture('recorte.png')]);
+    await expect(page.locator('#upload-status')).toHaveText('Fotos subidas. Completa su descripción y guarda.');
+    await expect(imageCards(page)).toHaveCount(2);
+    expect((await imagesOf(id)).map((i) => i.role)).toEqual(['card', 'gallery']);
+    expect(await auditSince(mark, 'product.images_upload')).toMatchObject([{ entity_id: id, after: { count: 2 } }]);
+    await saveOk(page);
+    await expect(page.getByRole('button', { name: 'Publicar cambios' })).toBeVisible();
+  });
+
+  test('"Guardar cambios" no borra las fotos que la persona no quitó (las que llegaron desde otra pestaña)', async ({ page }) => {
+    const id = await createDraft('drink', 'Bebida de dos pestañas');
+    await openProduct(page, id);
+    await expect(imageCards(page)).toHaveCount(0);
+
+    // Con el editor abierto, la foto se sube por otro lado: esta página no sabe que existe.
+    const up = await panelUpload(`/admin/api/productos/${id}/imagenes`, [{ field: 'files', name: 'foto.jpg', type: 'image/jpeg', body: readFileSync(fixture('foto.jpg')) }], { state: OWNER_STATE });
+    expect(up.status).toBe(200);
+    const [photo] = await imagesOf(id);
+    expect(stored(photo.key)).toBe(true);
+
+    await field(page, 'Frase corta').fill('Guardar no borra fotos.');
+    await saveOk(page);
+    expect((await productById(id)).headline).toBe('Guardar no borra fotos.');
+    expect((await imagesOf(id)).map((i) => i.key)).toEqual([photo.key]);
+    expect(stored(photo.key)).toBe(true);
+    // Al recargar, la foto aparece en el editor.
+    await expect(imageCards(page)).toHaveCount(1);
+
+    // Quitarla a propósito sí la borra.
+    await imageCards(page).first().getByRole('button', { name: 'Quitar', exact: true }).click();
+    await saveOk(page);
+    expect(await imagesOf(id)).toHaveLength(0);
+    expect(stored(photo.key)).toBe(false);
+  });
+
+  test('con la sesión cerrada, guardar y subir fotos avisan "Tu sesión se cerró" con el enlace para entrar; nunca dicen "Guardado"', async ({ page }) => {
+    const p = await productBySlug('americano-ice');
+    const mark = await auditMark();
+    await openProduct(page, p.id);
+    await field(page, 'Nombre').fill('No debe guardarse');
+    // La sesión se acaba con la página abierta (venció, o la cerraron desde otro dispositivo).
+    await page.context().clearCookies();
+
+    await page.getByRole('button', { name: /^Guardar/ }).click();
+    await expect(page.locator('#error')).toContainText(SESSION_CLOSED);
+    await expect(page.locator('#error').getByRole('link', { name: 'Entrar de nuevo' })).toHaveAttribute('href', `/admin/login?next=${encodeURIComponent(`/admin/productos/${p.id}`)}`);
+    await expect(page.locator('#ok')).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Publicar ahora' })).toBeHidden();
+    // Lo escrito sigue ahí para guardarlo después de entrar.
+    await expect(field(page, 'Nombre')).toHaveValue('No debe guardarse');
+    expect((await productById(p.id)).name).toBe('Americano Ice');
+
+    await page.locator('#upload-images').setInputFiles(fixture('foto.jpg'));
+    await expect(page.locator('#upload-status')).toContainText(SESSION_CLOSED);
+    await expect(page.locator('#upload-status')).not.toContainText('Fotos subidas');
+    await expect(imageCards(page)).toHaveCount((await imagesOf(p.id)).length);
+    expect(await auditSince(mark)).toHaveLength(0);
+  });
+
+  test('con la sesión cerrada, el PDF del e-book y el combo tampoco fingen que guardaron', async ({ browser }) => {
+    const ebook = await productBySlug(seed().ebook.slug);
+    const pdfPage = await pageAs(browser, OWNER_STATE);
+    pdfPage.on('dialog', (d) => void d.accept().catch(() => {}));
+    await openProduct(pdfPage, ebook.id);
+    await pdfPage.context().clearCookies();
+    await pdfPage.locator('#upload-pdf').setInputFiles(fixture('ebook-v2.pdf'));
+    await expect(pdfPage.locator('#error')).toContainText(SESSION_CLOSED);
+    await expect(pdfPage.locator('#ok')).toBeHidden();
+    expect((await productById(ebook.id)).file_key).toBe(ebook.file_key);
+    await pdfPage.context().close();
+
+    const six = sixPack();
+    const comboPage = await pageAs(browser, OWNER_STATE);
+    comboPage.on('dialog', (d) => void d.accept().catch(() => {}));
+    await openBundle(comboPage, six.id);
+    await comboPage.getByLabel('Precio de la caja (COP)').fill('1000');
+    await comboPage.context().clearCookies();
+    await comboPage.getByRole('button', { name: /^Guardar/ }).click();
+    await expect(comboPage.locator('#error')).toContainText(SESSION_CLOSED);
+    await expect(comboPage.locator('#error').getByRole('link', { name: 'Entrar de nuevo' })).toBeVisible();
+    await expect(comboPage.locator('#ok')).toBeHidden();
+    expect((await bundleById(six.id)).price).toBe(six.price);
+    await comboPage.locator('#upload').setInputFiles(fixture('foto.jpg'));
+    await expect(comboPage.locator('#photo-status')).toContainText(SESSION_CLOSED);
+    expect((await bundleById(six.id)).image_key).toBeNull();
+    await comboPage.context().close();
+  });
+
+  test('sin sesión, las acciones y las subidas responden 401 con el aviso (no una redirección que parezca éxito)', async () => {
+    const p = await productBySlug('americano-ice');
+    const anonymous = await panelApi();
+    for (const name of ['catalog.saveProduct', 'catalog.saveBundle', 'catalog.adjustStock', 'orders.cancel']) {
+      const res = await callAction(anonymous, name, { id: p.id }, { json: true });
+      expect(await actionError(res), name).toEqual({ status: 401, code: 'UNAUTHORIZED', message: SESSION_CLOSED });
+    }
+    await anonymous.dispose();
+    const photo = [{ field: 'files', name: 'foto.jpg', type: 'image/jpeg', body: readFileSync(fixture('foto.jpg')) }];
+    expect(await panelUpload(`/admin/api/productos/${p.id}/imagenes`, photo)).toEqual({ status: 401, body: { error: SESSION_CLOSED, code: 'SESSION' } });
+    expect(await panelUpload(`/admin/api/productos/${p.id}/archivo`, [{ ...photo[0], field: 'file' }])).toEqual({ status: 401, body: { error: SESSION_CLOSED, code: 'SESSION' } });
+    expect(await panelUpload(`/admin/api/combos/${sixPack().id}/imagen`, [{ ...photo[0], field: 'file' }])).toEqual({ status: 401, body: { error: SESSION_CLOSED, code: 'SESSION' } });
+  });
+
+  test('guardar no publica solo: aparece "Publicar ahora" junto al aviso, y al usarlo publica y vuelve al producto', async ({ page }) => {
+    const p = await productBySlug('americano-ice');
+    await markPublished();
+    await openProduct(page, p.id);
+    await expect(page.getByRole('button', { name: 'Publicar cambios' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Publicar ahora' })).toBeHidden();
+    const hooks = (await mocks.vercelHooks()).length;
+
+    await field(page, 'Frase corta').fill('Frío, intenso y sin azúcar.');
+    await saveOk(page);
+    // Al volver de guardar: el aviso, el botón grande y el aviso fijo de "hay cambios sin publicar".
+    await expect(page.locator('#ok')).toHaveText('Guardado.');
+    await expect(page.locator('#after-save')).toContainText('La web todavía muestra la versión anterior.');
+    await expect(page.getByRole('button', { name: 'Publicar ahora' })).toBeVisible();
+    await expect(page.getByRole('form', { name: 'Cambios sin publicar' })).toContainText('Hay cambios sin publicar. La web todavía muestra la versión anterior.');
+    expect((await mocks.vercelHooks()).length).toBe(hooks);
+
+    await page.getByRole('button', { name: 'Publicar ahora' }).click();
+    await expect(page).toHaveURL(/\/admin\/productos\/[0-9a-f-]{36}\?publicado=1$/);
+    await expect(page.locator('main > .alert-ok')).toHaveText('Publicando: la web se actualiza en 1 o 2 minutos.');
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(p.name);
+    expect((await mocks.vercelHooks()).length).toBe(hooks + 1);
+    await expect(page.getByRole('button', { name: 'Publicar cambios' })).toHaveCount(0);
   });
 });

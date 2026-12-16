@@ -25,7 +25,7 @@ test.afterEach(async () => {
   await restoreCatalog(snapshot);
 });
 
-const SAVED = 'Guardado. Usa “Publicar en la web” para que la web lo muestre.';
+const SAVED = 'Guardado.';
 const fee = (page: Page) => page.getByLabel(/Valor del domicilio/);
 const city = (page: Page, name: string) => page.getByRole('checkbox', { name, exact: true });
 const save = (page: Page) => page.getByRole('button', { name: 'Guardar', exact: true }).click();
@@ -50,6 +50,9 @@ test('cambiar el valor del domicilio y la nota: lo publica el catálogo y se cob
   await page.getByLabel('Nota para el cliente (opcional)').fill('Entregamos el mismo día en Armenia.');
   await save(page);
   await expect(page.locator('.alert-ok')).toHaveText(SAVED);
+  // Junto al aviso, el botón grande para publicar de una vez (P5): guardar no publica solo.
+  await expect(page.locator('.publish-now')).toContainText('La web todavía muestra la versión anterior.');
+  await expect(page.getByRole('button', { name: 'Publicar ahora' })).toBeVisible();
   await expect(fee(page)).toHaveValue('9500');
   await expect(page.getByText(`Hoy: ${formatCOP(9500)}.`)).toBeVisible();
 
@@ -139,7 +142,7 @@ test('mientras el domicilio no tenga valor, el panel lo advierte y las bebidas n
   expect((await publicDelivery(request)).fee).toBeNull();
   expect(await tryCheckout(request, { items: [drink()], delivery: delivery() })).toEqual({
     status: 503,
-    error: 'Los domicilios todavía no están disponibles en línea. Escríbenos por WhatsApp.',
+    error: 'Por ahora coordinamos los domicilios por WhatsApp. Escríbenos al 311 366 7282.',
   });
   expect((await tryCheckout(request, { items: [{ variantId: seed().ebook.variantId, qty: 1 }] })).status).toBe(201);
 

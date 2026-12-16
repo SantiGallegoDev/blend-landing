@@ -5,15 +5,17 @@ import AdminLayout from '../../layouts/AdminLayout.astro';
 import { db, schema } from '../../db';
 import { roles } from '../../db/schema';
 import { requirePermission } from '../../lib/guard';
-import { formatDate, roleLabel } from '../../lib/format';
+import { formatDate, roleHelp, roleLabel } from '../../lib/format';
 
-const denied = requirePermission(Astro, 'usuarios');
+const denied = await requirePermission(Astro, 'usuarios');
 if (denied) return denied;
 
 const me = Astro.locals.user!;
 const inviteResult = Astro.getActionResult(actions.invite);
 const otherResults = [actions.revokeInvite, actions.changeRole, actions.setDisabled].map((a) => Astro.getActionResult(a));
 const otherError = otherResults.find((r) => r?.error)?.error?.message;
+// Cada acción dice qué cambió: nada se aplica "en silencio".
+const otherOk = otherResults.find((r) => r && !r.error)?.data?.message;
 
 const users = await db.query.user.findMany({ orderBy: [desc(schema.user.createdAt)] });
 const passkeys = await db.select({ userId: schema.passkey.userId }).from(schema.passkey);
@@ -28,14 +30,15 @@ const inviteFieldErrors = inviteResult?.error && isInputError(inviteResult.error
   <h1>Usuarios</h1>
 
   {otherError && <p class="alert alert-bad" role="alert">{otherError}</p>}
+  {otherOk && <p class="alert alert-ok" role="status">{otherOk}</p>}
 
   <section class="card stack">
     <div>
       <h2>Invitar</h2>
       <p class="small muted">Llega un enlace al correo que vence en 24 horas. Nadie puede registrarse sin invitación.</p>
     </div>
-    {inviteResult?.data && <p class="alert alert-ok">Invitación enviada a {inviteResult.data.email}.</p>}
-    {inviteResult?.error && !isInputError(inviteResult.error) && <p class="alert alert-bad">{inviteResult.error.message}</p>}
+    {inviteResult?.data && <p class="alert alert-ok" role="status">Invitación enviada a {inviteResult.data.email}.</p>}
+    {inviteResult?.error && !isInputError(inviteResult.error) && <p class="alert alert-bad" role="alert">{inviteResult.error.message}</p>}
     <form method="post" action={actions.invite} class="invite">
       <label class="field">
         <span>Correo</span>
@@ -50,29 +53,27 @@ const inviteFieldErrors = inviteResult?.error && isInputError(inviteResult.error
       </label>
       <button type="submit" class="btn btn-solid">Enviar invitación</button>
     </form>
-    <p class="small muted">
-      <strong>Owner</strong>: todo, incluidos usuarios.{' '}
-      <strong>Admin</strong>: productos, pedidos e inventario.{' '}
-      <strong>Operador</strong>: pedidos y entregas.
-    </p>
+    <ul class="small muted roles">
+      {roles.map((r) => <li><strong>{roleLabel[r]}</strong>: {roleHelp[r]}.</li>)}
+    </ul>
   </section>
 
   {pending.length > 0 && (
     <section class="card stack">
       <h2>Invitaciones pendientes</h2>
       <div class="table-wrap">
-        <table>
+        <table class="cards">
           <thead><tr><th>Correo</th><th>Rol</th><th>Vence</th><th></th></tr></thead>
           <tbody>
             {pending.map((inv) => (
               <tr>
-                <td>{inv.email}</td>
-                <td>{roleLabel[inv.role]}</td>
-                <td>{formatDate(inv.expiresAt)}</td>
-                <td class="end">
-                  <form method="post" action={actions.revokeInvite}>
+                <td class="cell-main wrap-any">{inv.email}</td>
+                <td data-label="Rol">{roleLabel[inv.role]}</td>
+                <td data-label="Vence">{formatDate(inv.expiresAt)}</td>
+                <td class="end cell-actions">
+                  <form method="post" action={actions.revokeInvite} data-confirm={`¿Anular la invitación de ${inv.email}? El enlace que recibió dejará de servir.`}>
                     <input type="hidden" name="id" value={inv.id} />
-                    <button class="btn btn-sm btn-danger">Revocar</button>
+                    <button class="btn btn-sm btn-danger">Anular invitación</button>
                   </form>
                 </td>
               </tr>
@@ -86,36 +87,44 @@ const inviteFieldErrors = inviteResult?.error && isInputError(inviteResult.error
   <section class="card stack">
     <h2>Cuentas</h2>
     <div class="table-wrap">
-      <table>
+      <table class="cards">
         <thead><tr><th>Nombre</th><th>Rol</th><th>Seguridad</th><th>Estado</th><th></th></tr></thead>
         <tbody>
           {users.map((u) => {
             const self = u.id === me.id;
             return (
               <tr>
-                <td>
+                <td class="cell-main">
                   <div>{u.name}{self && <span class="muted small"> (tú)</span>}</div>
-                  <div class="small muted">{u.email}</div>
+                  <div class="small muted wrap-any">{u.email}</div>
                 </td>
-                <td>
+                <td data-label="Rol">
                   {self ? roleLabel[u.role] : (
-                    <form method="post" action={actions.changeRole} class="row">
+                    <form method="post" action={actions.changeRole} class="row role-form" data-role-of={u.name}>
                       <input type="hidden" name="userId" value={u.id} />
                       <select name="role" aria-label={`Rol de ${u.name}`}>
-                        {roles.map((r) => <option value={r} selected={r === u.role}>{roleLabel[r]}</option>)}
+                        {roles.map((r) => <option value={r} selected={r === u.role} data-help={roleHelp[r]}>{roleLabel[r]}</option>)}
                       </select>
                       <button class="btn btn-sm">Guardar</button>
                     </form>
                   )}
                 </td>
-                <td class="small">
-                  <span class:list={['badge', u.twoFactorEnabled ? 'badge-ok' : 'badge-warn']}>{u.twoFactorEnabled ? '2FA' : 'Sin 2FA'}</span>
-                  {withPasskey.has(u.id) && <span class="badge badge-ok">Passkey</span>}
+                <td data-label="Seguridad" class="small">
+                  <span class="badges">
+                    <span class:list={['badge', u.twoFactorEnabled ? 'badge-ok' : 'badge-warn']}>{u.twoFactorEnabled ? 'Dos pasos activa' : 'Sin verificación en dos pasos'}</span>
+                    {withPasskey.has(u.id) && <span class="badge badge-ok">Huella o rostro</span>}
+                  </span>
                 </td>
-                <td>{u.disabled ? <span class="badge badge-bad">Desactivada</span> : <span class="badge">Activa</span>}</td>
-                <td class="end">
+                <td data-label="Estado">{u.disabled ? <span class="badge badge-bad">Desactivada</span> : <span class="badge">Activa</span>}</td>
+                <td class="end cell-actions">
                   {!self && (
-                    <form method="post" action={actions.setDisabled}>
+                    <form
+                      method="post"
+                      action={actions.setDisabled}
+                      data-confirm={u.disabled
+                        ? `¿Reactivar la cuenta de ${u.name}? Podrá volver a entrar al panel.`
+                        : `¿Desactivar la cuenta de ${u.name}? Se cierran sus sesiones y no podrá entrar hasta que la reactives.`}
+                    >
                       <input type="hidden" name="userId" value={u.id} />
                       <input type="hidden" name="disabled" value={u.disabled ? 'false' : 'true'} />
                       <button class:list={['btn', 'btn-sm', !u.disabled && 'btn-danger']}>{u.disabled ? 'Reactivar' : 'Desactivar'}</button>
@@ -137,4 +146,28 @@ const inviteFieldErrors = inviteResult?.error && isInputError(inviteResult.error
   .end { text-align: right; }
   .err { color: var(--bad); }
   select { width: auto; }
+  .roles { margin: 0; padding-left: 18px; display: grid; gap: 2px; }
+  .badges { display: inline-flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+  @media (max-width: 760px) {
+    .invite select { width: 100%; }
+    .role-form { justify-content: flex-end; flex-wrap: nowrap; }
+    .role-form select { min-width: 0; flex: 1; }
+    .cell-actions .btn { width: 100%; }
+  }
 </style>
+
+<script>
+  // Desactivar, anular o cambiar un rol afecta a otra persona: se confirma antes de enviarlo.
+  document.querySelectorAll<HTMLFormElement>('form[data-confirm]').forEach((form) => {
+    form.addEventListener('submit', (e) => {
+      if (!confirm(form.dataset.confirm!)) e.preventDefault();
+    });
+  });
+  document.querySelectorAll<HTMLFormElement>('form[data-role-of]').forEach((form) => {
+    form.addEventListener('submit', (e) => {
+      const option = (form.elements.namedItem('role') as HTMLSelectElement).selectedOptions[0];
+      const question = `¿Cambiar el rol de ${form.dataset.roleOf} a «${option.textContent}»? Podrá usar ${option.dataset.help}.`;
+      if (!confirm(question)) e.preventDefault();
+    });
+  });
+</script>

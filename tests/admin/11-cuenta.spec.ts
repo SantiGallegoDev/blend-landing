@@ -29,6 +29,9 @@ test.afterEach(async () => {
 
 const card = (page: Page, title: string) => page.locator('section.card').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
 const sessions = (page: Page) => card(page, 'Sesiones abiertas').locator('ul.list > li');
+// La sesión en uso lleva la marca "Esta sesión" (las demás, el botón "Cerrar esta sesión").
+const currentBadge = (page: Page) => page.locator('.badge', { hasText: 'Esta sesión' });
+const currentSession = (page: Page) => sessions(page).filter({ has: currentBadge(page) });
 // Segunda sesión de la misma cuenta, como si hubiera entrado desde otro equipo.
 async function secondSession(user: Staff) {
   const api = await apiSignIn(user, { ip: randomIp() });
@@ -40,11 +43,11 @@ async function secondSession(user: Staff) {
 test('muestra mis datos y mis sesiones abiertas; el owner ve la suya marcada como la actual', async ({ page }) => {
   await page.goto('/admin/cuenta');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Mi cuenta');
-  await expect(page.getByText(`${OWNER.name} · ${OWNER.email} · Owner`)).toBeVisible();
-  await expect(sessions(page).filter({ hasText: 'Esta sesión' })).toHaveCount(1);
+  await expect(page.getByText(`${OWNER.name} · ${OWNER.email} · Cuenta principal`)).toBeVisible();
+  await expect(currentSession(page)).toHaveCount(1);
   // La sesión en uso no se puede cerrar desde la lista (para eso está "Cerrar sesión").
-  await expect(sessions(page).filter({ hasText: 'Esta sesión' }).getByRole('button')).toHaveCount(0);
-  await expect(page.getByText('Aún no tienes passkeys.')).toBeVisible();
+  await expect(currentSession(page).getByRole('button')).toHaveCount(0);
+  await expect(page.getByText('Todavía no has activado ningún dispositivo.')).toBeVisible();
 });
 
 test('puedo cerrar otra sesión mía: esa deja de funcionar y la actual sigue', async ({ browser }) => {
@@ -54,14 +57,14 @@ test('puedo cerrar otra sesión mía: esa deja de funcionar y la actual sigue', 
   const page = await pageAs(browser, user);
   const mark = await auditMark();
   await page.goto('/admin/cuenta');
-  await expect(page.getByText(`Sara Sesiones · ${user.email} · Operador`)).toBeVisible();
+  await expect(page.getByText(`Sara Sesiones · ${user.email} · Ayudante`)).toBeVisible();
   await expect(sessions(page)).toHaveCount(2);
-  await expect(sessions(page).filter({ hasText: 'Esta sesión' })).toHaveCount(1);
+  await expect(currentSession(page)).toHaveCount(1);
 
   const [target] = await sql<{ id: string }[]>`select id from session where user_id = ${user.id} and token = ${decodeURIComponent(other.cookies.find((c) => c.name.endsWith('session_token'))!.value).split('.')[0]}`;
-  await sessions(page).filter({ hasNotText: 'Esta sesión' }).getByRole('button', { name: 'Cerrar' }).click();
+  await sessions(page).filter({ hasNot: currentBadge(page) }).getByRole('button', { name: 'Cerrar esta sesión' }).click();
   await expect(sessions(page)).toHaveCount(1);
-  await expect(sessions(page).first()).toContainText('Esta sesión');
+  await expect(sessions(page).first().locator('.badge')).toHaveText('Esta sesión');
   expect(await sessionWorks(other)).toBe(false);
   expect(await sessionWorks(user.state)).toBe(true);
   expect(await auditSince(mark, 'session.revoke')).toMatchObject([{ user_id: user.id, entity_id: target.id }]);
@@ -172,9 +175,9 @@ test('passkey: se agrega desde Mi cuenta, permite entrar sin contraseña ni cód
 
   const mark = await auditMark();
   await page.goto('/admin/cuenta');
-  await page.getByLabel('Nombre de la passkey').fill('Portátil de prueba');
-  await page.getByRole('button', { name: 'Agregar passkey' }).click();
-  const item = card(page, 'Passkeys').locator('ul.list > li');
+  await page.getByLabel('Nombre del dispositivo').fill('Portátil de prueba');
+  await page.getByRole('button', { name: 'Activar en este dispositivo' }).click();
+  const item = card(page, 'Entrar con huella o rostro').locator('ul.list > li');
   await expect(item).toHaveCount(1);
   await expect(item).toContainText('Portátil de prueba');
   expect(await sql`select 1 from passkey where user_id = ${user.id}`).toHaveLength(1);
@@ -190,14 +193,14 @@ test('passkey: se agrega desde Mi cuenta, permite entrar sin contraseña ni cód
   // Eliminarla (con confirmación): ya no sirve para entrar.
   await page.goto('/admin/cuenta');
   page.once('dialog', (d) => void d.accept());
-  await card(page, 'Passkeys').getByRole('button', { name: 'Eliminar' }).click();
-  await expect(page.getByText('Aún no tienes passkeys.')).toBeVisible();
+  await card(page, 'Entrar con huella o rostro').getByRole('button', { name: 'Quitar' }).click();
+  await expect(page.getByText('Todavía no has activado ningún dispositivo.')).toBeVisible();
   expect(await sql`select 1 from passkey where user_id = ${user.id}`).toHaveLength(0);
   expect(await auditSince(mark, 'auth.passkey_delete')).toMatchObject([{ user_id: user.id }]);
   await page.getByRole('button', { name: 'Cerrar sesión' }).first().click();
   await expect(page).toHaveURL(/\/admin\/login/);
   await page.locator('#passkey').click();
-  await expect(page.locator('#error')).toHaveText('No se pudo entrar con la passkey.');
+  await expect(page.locator('#error')).toHaveText('No se pudo entrar con la huella o el rostro. Entra con tu correo y contraseña.');
   await expect(page).toHaveURL(/\/admin\/login/);
   await page.context().close();
 });

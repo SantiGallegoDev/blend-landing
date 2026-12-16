@@ -24,7 +24,10 @@ test.afterAll(async () => {
 });
 
 const rows = (page: Page) => page.locator('section.card tbody tr');
+// Columnas: 0 fecha, 1 quién, 2 acción, 3 detalle (una frase; la IP va dentro de "Desde dónde", plegada).
 const cell = (row: ReturnType<typeof rows>, n: number) => row.locator('td').nth(n);
+const origin = (row: ReturnType<typeof rows>) => row.locator('details.more-info');
+const ROLE_CHANGE = 'Ada Auditada: de «Administración» a «Ayudante».';
 
 test('cada acción queda con quién la hizo, qué cambió y desde qué IP; lo más reciente primero', async ({ page }) => {
   // El owner cambia un rol y ajusta inventario desde una IP conocida.
@@ -47,20 +50,30 @@ test('cada acción queda con quién la hizo, qué cambió y desde qué IP; lo m�
   const failed = rows(page).filter({ hasText: stranger });
   await expect(cell(failed, 1)).toHaveText(stranger);
   await expect(cell(failed, 2)).toHaveText('Intento de inicio de sesión fallido');
-  await expect(cell(failed, 4)).toHaveText('198.51.100.23');
+  // La IP no ocupa una columna: está en "Desde dónde", plegada hasta que alguien la abre.
+  await expect(origin(failed)).not.toHaveAttribute('open');
+  await expect(origin(failed).getByText('Dirección IP: 198.51.100.23')).toBeHidden();
+  await origin(failed).locator('summary').click();
+  await expect(origin(failed).locator('summary')).toHaveText('Desde dónde');
+  await expect(origin(failed).getByText('Dirección IP: 198.51.100.23')).toBeVisible();
 
-  const role = rows(page).filter({ hasText: '{"role":"admin"} → {"role":"operador"}' }).first();
+  // El detalle es una frase, no los datos crudos.
+  const role = rows(page).filter({ hasText: ROLE_CHANGE }).first();
   await expect(cell(role, 1)).toContainText(OWNER.name);
   await expect(cell(role, 1)).toContainText(OWNER.email);
   await expect(cell(role, 2)).toHaveText('Cambió un rol');
-  await expect(cell(role, 4)).toHaveText('203.0.113.77');
+  await expect(origin(role)).toContainText('Dirección IP: 203.0.113.77');
   await expect(cell(role, 0)).not.toHaveText('');
 
   const adjust = rows(page).filter({ hasText: 'Conteo para auditoría' }).first();
   await expect(cell(adjust, 1)).toContainText(OWNER.name);
-  await expect(cell(adjust, 3)).toContainText(`{"stock":${units}}`);
-  await expect(cell(adjust, 3)).toContainText(`"stock":${units + 3}`);
-  await expect(cell(adjust, 4)).toHaveText('203.0.113.77');
+  await expect(cell(adjust, 2)).toHaveText('Ajustó el inventario');
+  await expect(cell(adjust, 3)).toContainText(`${v.product} (${v.name}): de ${units} a ${units + 3} unidades. Nota: “Conteo para auditoría”.`);
+  // El producto va enlazado para abrirlo de una.
+  await expect(cell(adjust, 3).getByRole('link', { name: `${v.product} (${v.name})` })).toHaveAttribute('href', /^\/admin\/productos\/[0-9a-f-]{36}$/);
+  await expect(origin(adjust)).toContainText('Dirección IP: 203.0.113.77');
+  // Ni llaves ni comillas de programa en toda la tabla.
+  for (const raw of ['{"', '"role"', '"stock"']) await expect(page.locator('section.card tbody')).not.toContainText(raw);
 
   // Lo que hizo la persona invitada aparece a su nombre.
   const accepted = rows(page).filter({ hasText: 'Aceptó una invitación' }).filter({ hasText: ada.email }).first();
@@ -71,7 +84,7 @@ test('cada acción queda con quién la hizo, qué cambió y desde qué IP; lo m�
   const index = (needle: string) => texts.findIndex((t) => t.includes(needle));
   expect(index(stranger)).toBeGreaterThanOrEqual(0);
   expect(index(stranger)).toBeLessThan(index('Conteo para auditoría'));
-  expect(index('Conteo para auditoría')).toBeLessThan(index('{"role":"admin"} → {"role":"operador"}'));
+  expect(index('Conteo para auditoría')).toBeLessThan(index(ROLE_CHANGE));
 });
 
 test('muestra 50 registros por página y "Ver anteriores" sigue con los más viejos, sin repetir', async ({ page }) => {
@@ -79,17 +92,18 @@ test('muestra 50 registros por página y "Ver anteriores" sigue con los más vie
     for (let i = 1; i <= 60; i++) await sql`insert into audit_log (action, after) values ('prueba.paginacion', ${sql.json({ n: i })})`;
     await page.goto('/admin/actividad');
     await expect(rows(page)).toHaveCount(50);
-    await expect(cell(rows(page).first(), 3)).toHaveText('{"n":60}');
-    await expect(cell(rows(page).last(), 3)).toHaveText('{"n":11}');
-    // Sin usuario ni IP se muestra una raya.
+    // Una acción que el panel no conoce muestra sus datos sin llaves ni comillas.
+    await expect(cell(rows(page).first(), 3)).toHaveText('n: 60');
+    await expect(cell(rows(page).last(), 3)).toHaveText('n: 11');
+    // Sin usuario se muestra una raya; sin IP no hay "Desde dónde".
     await expect(cell(rows(page).first(), 1)).toHaveText('—');
-    await expect(cell(rows(page).first(), 4)).toHaveText('—');
+    await expect(origin(rows(page).first())).toHaveCount(0);
 
     await page.getByRole('link', { name: 'Ver anteriores' }).click();
     await expect(page).toHaveURL(/\/admin\/actividad\?antes=\d+$/);
-    await expect(cell(rows(page).first(), 3)).toHaveText('{"n":10}');
-    await expect(rows(page).filter({ hasText: '{"n":1}' })).toHaveCount(1);
-    await expect(rows(page).filter({ hasText: '{"n":11}' })).toHaveCount(0);
+    await expect(cell(rows(page).first(), 3)).toHaveText('n: 10');
+    await expect(rows(page).filter({ hasText: /n: 1\s*$/ })).toHaveCount(1);
+    await expect(rows(page).filter({ hasText: 'n: 11' })).toHaveCount(0);
   } finally {
     await sql`delete from audit_log where action = 'prueba.paginacion'`;
   }

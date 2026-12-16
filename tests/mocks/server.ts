@@ -34,6 +34,8 @@ const state = {
   // chat_id → código de error que devuelve sendMessage (403 = sacaron al bot).
   tgFail: new Map<string, number>(),
   vercelHooks: [] as string[],
+  // Hace fallar las próximas publicaciones: con un código de error, cortando la conexión o sin responder nunca.
+  vercelFail: null as null | { mode: 'status' | 'drop' | 'hang'; status: number; times: number },
 };
 
 function reset() {
@@ -44,6 +46,7 @@ function reset() {
   state.tgMessages.length = 0;
   state.tgFail.clear();
   state.vercelHooks.length = 0;
+  state.vercelFail = null;
 }
 
 async function readBody(req: IncomingMessage): Promise<{ raw: string; json: any; form: URLSearchParams }> {
@@ -277,6 +280,11 @@ async function handleControl(req: IncomingMessage, res: ServerResponse, path: st
     const { json } = await readBody(req);
     return send(res, 200, await sendWebhook(m[1], { valid: json?.valid ?? true, requestId: json?.requestId, action: json?.action }));
   }
+  if (path === '/vercel/fail' && req.method === 'POST') {
+    const { json } = await readBody(req);
+    state.vercelFail = json?.times ? { mode: json.mode ?? 'status', status: Number(json.status ?? 500), times: Number(json.times) } : null;
+    return send(res, 200, { ok: true });
+  }
   if (path === '/tg/fail' && req.method === 'POST') {
     const { json } = await readBody(req);
     if (json?.code) state.tgFail.set(String(json.chat_id), Number(json.code));
@@ -296,6 +304,14 @@ export function startMocks(port = PORTS.mocks): Promise<http.Server> {
       if (path.startsWith('/_control/')) return await handleControl(req, res, path.slice(9));
       if (path === '/vercel/hook' && req.method === 'POST') {
         state.calls.push({ api: 'vercel', method: 'POST', path, at: new Date().toISOString() });
+        const fail = state.vercelFail;
+        if (fail && fail.times > 0) {
+          if (--fail.times === 0) state.vercelFail = null;
+          if (fail.mode === 'drop') return void req.socket.destroy();
+          // "hang": no se responde; quien llama tiene que rendirse por su cuenta.
+          if (fail.mode === 'hang') return;
+          return send(res, fail.status, { error: { code: 'simulated', message: 'simulated failure' } });
+        }
         state.vercelHooks.push(new Date().toISOString());
         return send(res, 201, { job: { id: randomUUID(), state: 'PENDING', createdAt: Date.now() } });
       }

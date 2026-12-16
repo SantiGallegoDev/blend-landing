@@ -229,13 +229,34 @@ export function paidOrderText(number: string, o: PaidOrder, items: Item[]) {
 }
 
 export async function notifyPaidOrder(number: string, o: PaidOrder, items: Item[]) {
+  await notifyChats(o.id, 'order_paid', paidOrderText(number, o, items));
+}
+
+// Pedido cobrado que quedó en revisión: el motivo y qué hacer, en palabras sencillas. Tampoco lleva datos de contacto.
+export function attentionOrderText(number: string, o: PaidOrder, reason: string, advice: string) {
+  return [
+    `⚠️ <b>Pedido ${esc(number)} en revisión</b> · ${formatCOP(o.total)} ya cobrados`,
+    `${esc(o.customerName)} · ${o.hasPhysical ? esc(o.city ?? 'Quindío') : 'Solo digital'}`,
+    '',
+    `<b>Qué pasó:</b> ${esc(reason)}`,
+    `<b>Qué hacer:</b> ${esc(advice)}`,
+    '',
+    `<a href="${env.ADMIN_ORIGIN}/admin/pedidos/${o.id}">Abrir el pedido en el panel</a>`,
+  ].join('\n');
+}
+
+export async function notifyAttentionOrder(number: string, o: PaidOrder, reason: string, advice: string) {
+  await notifyChats(o.id, 'order_attention', attentionOrderText(number, o, reason, advice));
+}
+
+// Guarda el aviso para cada chat activo y lo envía (si falla, lo reintentan las tareas periódicas).
+async function notifyChats(orderId: string, kind: string, text: string) {
   if (!telegramConfigured()) return;
   const chats = await db.query.telegramChat.findMany({ where: eq(schema.telegramChat.enabled, true) });
   if (chats.length === 0) return;
-  const text = paidOrderText(number, o, items);
   const rows = await db
     .insert(schema.telegramMessage)
-    .values(chats.map((c) => ({ chatRef: c.id, orderId: o.id, kind: 'order_paid', text })))
+    .values(chats.map((c) => ({ chatRef: c.id, orderId, kind, text })))
     .returning({ id: schema.telegramMessage.id });
   for (const { id } of rows) await deliver(id);
 }

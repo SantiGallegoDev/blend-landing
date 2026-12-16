@@ -1,15 +1,17 @@
 ---
-import { and, desc, eq, ilike, inArray, lt, or, type SQL } from 'drizzle-orm';
+import { actions, isInputError } from 'astro:actions';
+import { and, asc, desc, eq, inArray, lt, sql, type SQL } from 'drizzle-orm';
 import AdminLayout from '../../../layouts/AdminLayout.astro';
 import { db, schema } from '../../../db';
 import type { OrderStatus } from '../../../db/schema';
 import { requirePermission } from '../../../lib/guard';
-import { formatCOP, formatDate, fulfillmentLabel, orderStatusBadge, orderStatusLabel } from '../../../lib/format';
+import { deliveryStatus, formatCOP, formatDate, fulfillmentLabel, nextStep, orderStatusBadge, orderStatusLabel, timeAgo } from '../../../lib/format';
 import { paymentsConfigured } from '../../../lib/mercadopago';
+import { itemsSummary, orderSearchWhere, toShipWhere } from '../../../lib/order-views';
 import { orderNumber } from '../../../lib/orders';
 import { positiveInt, searchText } from '../../../lib/params';
 
-const denied = requirePermission(Astro, 'pedidos');
+const denied = await requirePermission(Astro, 'pedidos');
 if (denied) return denied;
 
 const PAGE = 50;
@@ -17,35 +19,58 @@ const q = Astro.url.searchParams;
 const view = q.get('vista') ?? 'activos';
 const search = searchText(q.get('q'));
 const before = positiveInt(q.get('antes'));
+const from = positiveInt(q.get('desde')) ?? 0;
 
 // Vistas rápidas: lo que hay que atender primero.
 const views: Record<string, { label: string; where?: SQL }> = {
-  activos: {
-    label: 'Por despachar',
-    where: and(eq(schema.order.status, 'paid'), inArray(schema.order.fulfillment, ['pending', 'preparing', 'dispatched'])),
-  },
+  // La misma definición que usan el menú y el inicio.
+  activos: { label: 'Por despachar', where: toShipWhere() },
   atencion: { label: 'Requieren atención', where: eq(schema.order.status, 'attention') },
   pagados: { label: 'Pagados', where: eq(schema.order.status, 'paid') },
   abiertos: { label: 'Sin pagar', where: inArray(schema.order.status, ['pending', 'processing'] as OrderStatus[]) },
   todos: { label: 'Todos' },
 };
-const current = views[view] ?? views.activos;
-const number = positiveInt(search.replace(/^BLD-/i, ''));
-const searchWhere = search
-  ? or(ilike(schema.order.customerName, `%${search}%`), ilike(schema.order.email, `%${search}%`), ilike(schema.order.phone, `%${search}%`), ...(number ? [eq(schema.order.number, number)] : []))
-  : undefined;
+const viewKey = view in views ? view : 'activos';
+const current = views[viewKey];
+// Al buscar se mira en todos los pedidos, sin importar la pestaña: un pedido ya entregado también aparece.
+const searching = search !== '';
+// "Por despachar" es la lista de trabajo del día: del más antiguo al más nuevo, con lo que lleva y el paso siguiente.
+const toShip = viewKey === 'activos' && !searching;
 
-const rows = await db
-  .select()
-  .from(schema.order)
-  .where(and(current.where, searchWhere, before ? lt(schema.order.number, before) : undefined))
-  .orderBy(desc(schema.order.number))
-  .limit(PAGE + 1);
+const rows = toShip
+  ? await db
+      .select()
+      .from(schema.order)
+      .where(current.where)
+      .orderBy(sql`${schema.order.paidAt} asc nulls last`, asc(schema.order.number))
+      .limit(PAGE + 1)
+      .offset(from)
+  : await db
+      .select()
+      .from(schema.order)
+      .where(and(searching ? orderSearchWhere(search) : current.where, before ? lt(schema.order.number, before) : undefined))
+      .orderBy(desc(schema.order.number))
+      .limit(PAGE + 1);
 const hasMore = rows.length > PAGE;
 const list = rows.slice(0, PAGE);
+const items = list.length
+  ? await db
+      .select({ orderId: schema.orderItem.orderId, quantity: schema.orderItem.quantity, name: schema.orderItem.name })
+      .from(schema.orderItem)
+      .where(inArray(schema.orderItem.orderId, list.map((o) => o.id)))
+      .orderBy(asc(schema.orderItem.id))
+  : [];
+const summary = (id: string) => itemsSummary(items.filter((i) => i.orderId === id));
 const counts = Object.fromEntries(
   await Promise.all(Object.entries(views).filter(([k]) => k !== 'todos').map(async ([k, v]) => [k, await db.$count(schema.order, v.where)] as const)),
 );
+
+// Resultado de "siguiente paso" hecho desde la lista.
+const result = Astro.getActionResult(actions.orders.setFulfillment);
+const errorMsg = result?.error && (isInputError(result.error) ? result.error.issues.map((i) => i.message).join(' · ') : result.error.message);
+const moreHref = toShip
+  ? `?vista=activos&desde=${from + PAGE}`
+  : `?vista=${viewKey}${searching ? `&q=${encodeURIComponent(search)}` : ''}&antes=${list.at(-1)?.number ?? ''}`;
 ---
 <AdminLayout title="Pedidos">
   <div class="head">
@@ -53,54 +78,133 @@ const counts = Object.fromEntries(
       <h1>Pedidos</h1>
       {!paymentsConfigured() && <p class="small muted">Mercado Pago aún no está conectado: la web sigue recibiendo pedidos por WhatsApp.</p>}
     </div>
-    <form method="get" class="search">
-      <input type="hidden" name="vista" value={view} />
-      <input type="search" name="q" value={search} placeholder="Buscar: BLD-1001, nombre, correo o teléfono" aria-label="Buscar pedidos" />
+    <form method="get" class="search" role="search">
+      <input type="hidden" name="vista" value={viewKey} />
+      <input type="search" name="q" value={search} placeholder="Número, nombre, correo o teléfono" aria-label="Buscar pedidos" />
+      <button class="btn">Buscar</button>
     </form>
   </div>
 
   <nav class="tabs" aria-label="Vistas">
     {Object.entries(views).map(([k, v]) => (
-      <a href={`?vista=${k}${search ? `&q=${encodeURIComponent(search)}` : ''}`} aria-current={k === view ? 'page' : undefined}>
+      <a href={`?vista=${k}`} aria-current={k === viewKey && !searching ? 'page' : undefined}>
         {v.label}{k in counts && counts[k] > 0 && <span class="count">{counts[k]}</span>}
       </a>
     ))}
   </nav>
 
+  {errorMsg && <p class="alert alert-bad" role="alert">{errorMsg}</p>}
+  {result && !result.error && <p class="alert alert-ok" role="status">{result.data?.message}</p>}
+  {searching && (
+    <p class="searching small" role="status">
+      <span>Buscando <strong>“{search}”</strong> en todos los pedidos.</span>
+      <a href={`?vista=${viewKey}`}>Quitar la búsqueda</a>
+    </p>
+  )}
+
   <section class="card">
-    {list.length === 0 ? <p class="muted">No hay pedidos en esta vista.</p> : (
+    {list.length === 0 ? (
+      searching ? (
+        <div class="stack">
+          <p><strong>No encontramos “{search}”.</strong></p>
+          <p class="muted small">Prueba con el número del pedido (1004 o BLD-1004), el nombre, el correo o el teléfono del cliente.</p>
+        </div>
+      ) : <p class="muted">{toShip ? 'No hay pedidos por despachar.' : 'No hay pedidos en esta vista.'}</p>
+    ) : toShip ? (
       <div class="table-wrap">
-        <table>
+        <p class="small muted lead">Del más antiguo al más nuevo: empieza por el de arriba.</p>
+        <table class="cards ship">
+          <thead><tr><th>Pedido</th><th>Cliente y entrega</th><th>Productos</th><th>Total</th><th>Estado</th><th>Siguiente paso</th></tr></thead>
+          <tbody>
+            {list.map((o) => {
+              const next = nextStep[o.fulfillment];
+              return (
+                <tr class="link-row">
+                  <td class="cell-main">
+                    <a href={`/admin/pedidos/${o.id}`} class="order-no">{orderNumber(o.number)}</a>
+                    <div class="small muted age">Pagado {timeAgo(o.paidAt)}</div>
+                  </td>
+                  <td data-label="Cliente">
+                    <div>
+                      <div>{o.customerName}</div>
+                      <div class="small muted">{o.city}{o.address ? ` · ${o.address}` : ''}</div>
+                    </div>
+                  </td>
+                  <td data-label="Productos" class="small">{summary(o.id)}</td>
+                  <td data-label="Total" class="nowrap">{formatCOP(o.total)}</td>
+                  <td data-label="Estado"><span class:list={['badge', o.fulfillment === 'pending' ? 'badge-warn' : '']}>{fulfillmentLabel[o.fulfillment]}</span></td>
+                  <td class="cell-actions">
+                    {next && (
+                      <form method="post" action={`?vista=activos&${actions.orders.setFulfillment.queryString.slice(1)}`}>
+                        <input type="hidden" name="orderId" value={o.id} />
+                        <input type="hidden" name="fulfillment" value={next.value} />
+                        <button class="btn btn-sm btn-solid" aria-label={`${next.label}: ${orderNumber(o.number)}`}>{next.label}</button>
+                      </form>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    ) : (
+      <div class="table-wrap">
+        <table class="cards">
           <thead><tr><th>Pedido</th><th>Cliente</th><th>Total</th><th>Pago</th><th>Entrega</th><th>Fecha</th></tr></thead>
           <tbody>
             {list.map((o) => (
               <tr class="link-row">
-                <td><a href={`/admin/pedidos/${o.id}`} class="order-no">{orderNumber(o.number)}</a></td>
-                <td><div>{o.customerName}</div><div class="small muted">{o.hasPhysical ? o.city : 'Solo digital'}</div></td>
-                <td>{formatCOP(o.total)}</td>
-                <td><span class:list={['badge', orderStatusBadge[o.status]]}>{orderStatusLabel[o.status]}</span></td>
-                <td class="small">{fulfillmentLabel[o.fulfillment]}</td>
-                <td class="small muted nowrap">{formatDate(o.createdAt)}</td>
+                <td class="cell-main"><a href={`/admin/pedidos/${o.id}`} class="order-no">{orderNumber(o.number)}</a></td>
+                <td data-label="Cliente">
+                  <div>
+                    <div>{o.customerName}</div>
+                    <div class="small muted">{o.hasPhysical ? o.city : 'Solo digital'}</div>
+                    <div class="small muted products">{summary(o.id)}</div>
+                  </div>
+                </td>
+                <td data-label="Total" class="nowrap">{formatCOP(o.total)}</td>
+                <td data-label="Pago"><span class:list={['badge', orderStatusBadge[o.status]]}>{orderStatusLabel[o.status]}</span></td>
+                <td data-label="Entrega" class="small">{deliveryStatus(o) ?? <span class="muted">—</span>}</td>
+                <td data-label="Fecha" class="small muted nowrap">{formatDate(o.createdAt)}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
     )}
-    {hasMore && <p class="more"><a class="btn btn-sm" href={`?vista=${view}&q=${encodeURIComponent(search)}&antes=${list.at(-1)!.number}`}>Ver anteriores</a></p>}
+    {hasMore && <p class="more"><a class="btn btn-sm" href={moreHref}>{toShip ? 'Ver los siguientes' : 'Ver anteriores'}</a></p>}
   </section>
 </AdminLayout>
 
 <style>
   .head { display: flex; justify-content: space-between; align-items: end; gap: 16px; flex-wrap: wrap; }
-  .search input { width: 340px; max-width: 100%; }
+  .search { display: flex; gap: 8px; flex: 0 1 420px; min-width: 0; }
+  .search input { flex: 1; min-width: 0; }
+  .search .btn { flex: none; }
   .tabs { display: flex; gap: 6px; flex-wrap: wrap; }
   .tabs a { padding: 6px 14px; border-radius: 999px; border: 1px solid var(--line); text-decoration: none; color: var(--ink-2); font-size: 14px; display: inline-flex; gap: 8px; align-items: center; }
   .tabs a[aria-current='page'] { background: var(--ink); color: var(--warm); border-color: var(--ink); }
   .count { font-size: 12px; background: var(--warn-bg); color: var(--warn); border-radius: 999px; padding: 0 7px; }
   .tabs a[aria-current='page'] .count { background: var(--warm); color: var(--ink); }
+  .searching { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; padding: 10px 14px; border-radius: var(--r-sm); background: rgba(255, 255, 255, .6); border: 1px solid var(--line); }
   .order-no { font-weight: 600; text-decoration: none; padding: 4px 10px; border-radius: 999px; background: rgba(255, 255, 255, .8); box-shadow: var(--shadow-sm); white-space: nowrap; }
   .order-no:hover { background: #fff; }
+  .age { margin-top: 6px; white-space: nowrap; }
   .nowrap { white-space: nowrap; }
+  .products { max-width: 360px; }
+  .lead { margin-bottom: 10px; }
   .more { margin-top: 16px; }
+  @media (max-width: 1023px) {
+    .search { flex: 1 1 100%; }
+    .tabs a { min-height: 44px; padding: 8px 14px; }
+  }
+  @media (max-width: 760px) {
+    /* En la tarjeta, el número y la antigüedad van en la misma línea. */
+    .ship .cell-main { display: flex !important; align-items: center; justify-content: space-between; gap: 12px; }
+    .age { margin-top: 0; }
+    .ship .cell-actions .btn { width: 100%; }
+    td[data-label='Cliente'] > div, td[data-label='Productos'] { text-align: right; }
+    .order-no { display: inline-flex; align-items: center; min-height: 36px; padding: 6px 14px; }
+  }
 </style>

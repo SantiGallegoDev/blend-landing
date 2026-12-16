@@ -3,6 +3,7 @@ import { actions, isInputError } from 'astro:actions';
 import { and, eq, gt, isNull } from 'drizzle-orm';
 import AdminLayout from '../../../layouts/AdminLayout.astro';
 import { db, schema } from '../../../db';
+import { roleHelp, roleLabel } from '../../../lib/format';
 import { hashToken } from '../../../lib/tokens';
 
 const { token = '' } = Astro.params;
@@ -26,7 +27,7 @@ const formError = result?.error && !isInputError(result.error) ? result.error.me
       <>
         <div class="stack-tight">
           <h1>Crea tu cuenta</h1>
-          <p class="muted small">Para <strong>{invite.email}</strong> · rol {invite.role}</p>
+          <p class="muted small wrap-any">Para <strong>{invite.email}</strong> · tu acceso será «{roleLabel[invite.role]}»: {roleHelp[invite.role]}.</p>
         </div>
         {formError && <p class="alert alert-bad" role="alert">{formError}</p>}
         <form method="post" action={actions.acceptInvite} class="stack">
@@ -53,7 +54,7 @@ const formError = result?.error && !isInputError(result.error) ? result.error.me
     ) : (
       <>
         <h1>Invitación no válida</h1>
-        <p class="muted">El enlace venció, ya se usó o fue revocado. Pide una invitación nueva a quien administra el panel.</p>
+        <p class="muted">El enlace venció, ya se usó o fue anulado. Pide una invitación nueva a quien tiene la cuenta principal del panel.</p>
       </>
     )}
   </div>

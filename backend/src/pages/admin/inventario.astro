@@ -7,7 +7,7 @@ import { requirePermission } from '../../lib/guard';
 import { formatDate } from '../../lib/format';
 import { reasonLabel } from '../../lib/inventory';
 
-const denied = requirePermission(Astro, 'inventario');
+const denied = await requirePermission(Astro, 'inventario');
 if (denied) return denied;
 
 const result = Astro.getActionResult(actions.catalog.adjustStock);
@@ -18,7 +18,7 @@ const rows = await db
   .where(and(eq(schema.variant.trackStock, true), inArray(schema.product.status, ['active', 'draft'])))
   .orderBy(asc(schema.product.sortOrder), asc(schema.variant.sortOrder));
 
-// Unidades apartadas por checkouts que todavía no se pagan.
+// Unidades apartadas por pedidos que todavía no se pagan.
 const pending = await db.select({ lines: schema.order.stockLines }).from(schema.order).where(eq(schema.order.stockState, 'reserved'));
 const reserved = new Map<string, number>();
 for (const { lines } of pending) for (const l of lines) reserved.set(l.variantId, (reserved.get(l.variantId) ?? 0) + l.qty);
@@ -32,38 +32,44 @@ const history = await db
   .orderBy(desc(schema.inventoryMovement.id))
   .limit(40);
 const errorMsg = result?.error && (isInputError(result.error) ? result.error.issues.map((i) => i.message).join(' · ') : result.error.message);
+const done = result?.data;
+const okMsg = done
+  ? done.stock === done.before
+    ? `${done.name} ya tenía ${done.stock}: no se cambió nada.`
+    : `Inventario actualizado. ${done.name}: había ${done.before}, ahora hay ${done.stock} disponibles.`
+  : null;
 ---
 <AdminLayout title="Inventario">
   <div>
     <h1>Inventario</h1>
     <p class="muted">“Disponible” es lo que se puede vender ya. Lo apartado por pagos en curso se descuenta solo y vuelve si el pago no se completa.</p>
   </div>
-  {errorMsg && <p class="alert alert-bad">{errorMsg}</p>}
-  {result?.data && <p class="alert alert-ok">Stock actualizado: quedan {result.data.stock} disponibles.</p>}
+  {errorMsg && <p class="alert alert-bad" role="alert">{errorMsg}</p>}
+  {okMsg && <p class="alert alert-ok" role="status">{okMsg}</p>}
 
   <section class="card">
     <div class="table-wrap">
-      <table>
-        <thead><tr><th>Producto</th><th>Disponible</th><th>Apartado</th><th>Movimiento</th></tr></thead>
+      <table class="cards stock">
+        <thead><tr><th>Producto</th><th>Disponible</th><th>Apartado</th><th>Cambiar unidades</th></tr></thead>
         <tbody>
           {rows.map(({ v, product, status }) => (
             <tr>
-              <td>
+              <td class="cell-main">
                 <strong>{product}</strong> · {v.name}
                 {status === 'draft' && <span class="badge badge-warn">Borrador</span>}
                 {!v.active && <span class="badge">Inactiva</span>}
               </td>
-              <td><span class:list={['badge', v.stock === 0 ? 'badge-bad' : v.stock <= v.lowStock ? 'badge-warn' : 'badge-ok']}>{v.stock}</span></td>
-              <td class="muted">{reserved.get(v.id) ?? 0}</td>
-              <td>
-                <form method="post" action={actions.catalog.adjustStock} class="adjust">
+              <td data-label="Disponible"><span class:list={['badge', v.stock === 0 ? 'badge-bad' : v.stock <= v.lowStock ? 'badge-warn' : 'badge-ok']}>{v.stock}</span></td>
+              <td data-label="Apartado" class="muted">{reserved.get(v.id) ?? 0}</td>
+              <td class="cell-actions">
+                <form method="post" action={actions.catalog.adjustStock} class="adjust" data-stock={v.stock} data-name={`${product} (${v.name})`}>
                   <input type="hidden" name="variantId" value={v.id} />
                   <select name="mode" aria-label="Tipo de movimiento">
-                    <option value="restock">+ Entrada</option>
-                    <option value="shrink">− Merma o salida</option>
-                    <option value="set">= Conteo físico</option>
+                    <option value="restock">Llegaron unidades (sumar)</option>
+                    <option value="shrink">Se dañaron o salieron (restar)</option>
+                    <option value="set">Las conté: hay en total…</option>
                   </select>
-                  <input type="number" name="quantity" min="0" required aria-label="Cantidad" placeholder="Cant." />
+                  <input type="number" name="quantity" min="0" inputmode="numeric" required aria-label="Cantidad" placeholder="Cant." />
                   <input name="note" maxlength="200" placeholder="Nota (opcional)" aria-label="Nota" />
                   <button class="btn btn-sm">Aplicar</button>
                 </form>
@@ -73,22 +79,26 @@ const errorMsg = result?.error && (isInputError(result.error) ? result.error.iss
         </tbody>
       </table>
     </div>
+    <p class="help foot">
+      <strong>Sumar</strong> cuando llega producto. <strong>Restar</strong> cuando se daña, se regala o sale sin venderse por la web.
+      <strong>Las conté</strong> cuando revisas la nevera y quieres dejar el número exacto.
+    </p>
   </section>
 
   <section class="card stack">
     <h2>Últimos movimientos</h2>
     <div class="table-wrap">
-      <table>
+      <table class="cards">
         <thead><tr><th>Fecha</th><th>Producto</th><th>Movimiento</th><th>Cambio</th><th>Queda</th><th>Quién / nota</th></tr></thead>
         <tbody>
           {history.map(({ m, variant, product, who }) => (
             <tr>
-              <td class="small nowrap">{formatDate(m.createdAt)}</td>
-              <td class="small">{product} · {variant}</td>
-              <td class="small">{reasonLabel[m.reason]}</td>
-              <td class:list={['mono', m.delta > 0 ? 'up' : 'down']}>{m.delta > 0 ? `+${m.delta}` : m.delta}</td>
-              <td class="mono">{m.stockAfter}</td>
-              <td class="small muted">{[who, m.note].filter(Boolean).join(' · ') || (m.orderId ? 'Pedido' : '—')}</td>
+              <td data-label="Fecha" class="small nowrap">{formatDate(m.createdAt)}</td>
+              <td data-label="Producto" class="small">{product} · {variant}</td>
+              <td data-label="Movimiento" class="small">{reasonLabel[m.reason]}</td>
+              <td data-label="Cambio" class:list={['mono', m.delta > 0 ? 'up' : 'down']}>{m.delta > 0 ? `+${m.delta}` : m.delta}</td>
+              <td data-label="Queda" class="mono">{m.stockAfter}</td>
+              <td data-label="Quién / nota" class="small muted">{[who, m.note].filter(Boolean).join(' · ') || (m.orderId ? 'Pedido' : '—')}</td>
             </tr>
           ))}
         </tbody>
@@ -108,4 +118,34 @@ const errorMsg = result?.error && (isInputError(result.error) ? result.error.iss
   .nowrap { white-space: nowrap; }
   .up { color: var(--ok); }
   .down { color: var(--bad); }
+  .foot { margin-top: 14px; }
+  @media (max-width: 760px) {
+    /* En la tarjeta, el formulario ocupa todo el ancho: tipo de movimiento arriba, cantidad y nota, y el botón. */
+    .adjust { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 8px; }
+    .adjust select, .adjust .btn { grid-column: 1 / -1; width: 100%; }
+    .adjust input[type='number'], .adjust input[name='note'] { width: 100%; }
+    .adjust > * { padding-block: 11px; }
+    td[data-label] .badge { margin-left: 0; }
+  }
 </style>
+
+<script>
+  // Un número mal escrito deja un producto agotado en la web: antes de aplicar se confirma cuando
+  // el producto quedaría en 0 o cuando el cambio es grande.
+  const BIG_CHANGE = 100;
+  document.querySelectorAll<HTMLFormElement>('form.adjust').forEach((form) => {
+    form.addEventListener('submit', (e) => {
+      const stock = Number(form.dataset.stock);
+      const name = form.dataset.name ?? 'este producto';
+      const mode = (form.elements.namedItem('mode') as HTMLSelectElement).value;
+      const quantity = Number((form.elements.namedItem('quantity') as HTMLInputElement).value);
+      if (!Number.isFinite(quantity)) return;
+      const after = mode === 'restock' ? stock + quantity : mode === 'shrink' ? stock - quantity : quantity;
+      const change = after - stock;
+      let question = '';
+      if (after === 0 && stock > 0) question = `${name} va a quedar en 0 y saldrá como agotado en la web. ¿Aplicar el cambio?`;
+      else if (Math.abs(change) >= BIG_CHANGE) question = `${name} va a pasar de ${stock} a ${after} unidades (${change > 0 ? '+' : ''}${change}). ¿Es correcto?`;
+      if (question && !confirm(question)) e.preventDefault();
+    });
+  });
+</script>

@@ -20,7 +20,7 @@ test.describe('reservas vencidas', () => {
     expect(await db.order(order.id)).toMatchObject({ status: 'canceled', stock_state: 'released', fulfillment: 'canceled' });
     expect((await mocks.mpOrder(order.mpOrderId)).status).toBe('canceled');
     const events = await db.events(order.id);
-    expect(events[events.length - 1].message).toBe('La reserva venció a los 60 minutos sin pago');
+    expect(events[events.length - 1].message).toBe('Se venció el tiempo para pagar: el pedido se canceló solo y las unidades volvieron al inventario.');
     // La reserva que aún no vence sigue intacta.
     expect(await db.order(fresh.id)).toMatchObject({ status: 'pending', stock_state: 'reserved' });
     expect(await db.stock(v.id)).toBe(before - 1);

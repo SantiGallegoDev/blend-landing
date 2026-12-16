@@ -1,11 +1,12 @@
 ---
-import { and, asc, desc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, lte, sql } from 'drizzle-orm';
 import Icon from '../../components/Icon.astro';
 import AdminLayout from '../../layouts/AdminLayout.astro';
 import { db, schema } from '../../db';
 import { env } from '../../env';
 import { can } from '../../lib/guard';
-import { formatCOP, formatDate, fulfillmentLabel, orderStatusBadge, orderStatusLabel } from '../../lib/format';
+import { formatCOP, formatDate, fulfillmentLabel, orderStatusBadge, orderStatusLabel, timeAgo } from '../../lib/format';
+import { chargedWhere, countToShip, toShipWhere } from '../../lib/order-views';
 import { orderNumber } from '../../lib/orders';
 
 const me = Astro.locals.user!;
@@ -41,17 +42,17 @@ const today = days[6];
 const week = days.reduce((s, d) => ({ total: s.total + d.total, count: s.count + d.count }), { total: 0, count: 0 });
 const maxDay = Math.max(...days.map((d) => d.total), 1);
 
-const toShip = seesOrders
-  ? await db.query.order.findMany({
-      where: and(eq(schema.order.status, 'paid'), inArray(schema.order.fulfillment, ['pending', 'preparing', 'dispatched'])),
-      orderBy: [asc(schema.order.paidAt)],
-      limit: 5,
-    })
-  : [];
-const toShipCount = seesOrders
-  ? await db.$count(schema.order, and(eq(schema.order.status, 'paid'), inArray(schema.order.fulfillment, ['pending', 'preparing', 'dispatched'])))
-  : 0;
-const attention = seesOrders ? await db.$count(schema.order, eq(schema.order.status, 'attention')) : 0;
+// "Por despachar" es lo mismo aquí, en el menú y en la pestaña de Pedidos.
+const toShip = seesOrders ? await db.query.order.findMany({ where: toShipWhere(), orderBy: [asc(schema.order.paidAt)], limit: 5 }) : [];
+const toShipCount = seesOrders ? await countToShip() : 0;
+// Pedidos en revisión: cuántos son y cuánta plata ya se cobró en ellos. No cuentan como venta hasta confirmarse.
+const [review] = seesOrders
+  ? await db
+      .select({ count: sql<number>`count(*)::int`, charged: sql<number>`coalesce(sum(${schema.order.total}) filter (where ${chargedWhere()}), 0)::int` })
+      .from(schema.order)
+      .where(eq(schema.order.status, 'attention'))
+  : [{ count: 0, charged: 0 }];
+const attention = review.count;
 const recent = seesOrders ? await db.query.order.findMany({ orderBy: [desc(schema.order.number)], limit: 6 }) : [];
 
 const lowStock = seesStock
@@ -88,7 +89,12 @@ const barH = (v: number) => Math.max(v === 0 ? 3 : 10, Math.round((v / maxDay) *
 
   {attention > 0 && (
     <a href="/admin/pedidos?vista=atencion" class="alert alert-warn attention">
-      <Icon name="alert" size={18} /> {attention} {attention === 1 ? 'pedido necesita' : 'pedidos necesitan'} tu revisión. <span class="go">Revisar <Icon name="arrow" size={16} /></span>
+      <Icon name="alert" size={18} />
+      <span>
+        {attention} {attention === 1 ? 'pedido necesita' : 'pedidos necesitan'} tu revisión.
+        {review.charged > 0 && <span class="charged"> Ya se cobraron {formatCOP(review.charged)} que todavía no cuentan en las ventas.</span>}
+      </span>
+      <span class="go">Revisar <Icon name="arrow" size={16} /></span>
     </a>
   )}
 
@@ -148,7 +154,7 @@ const barH = (v: number) => Math.max(v === 0 ? 3 : 10, Math.round((v / maxDay) *
                 <a href={`/admin/pedidos/${o.id}`} class="li-link">
                   <span class="li-main">
                     <strong>{o.customerName}</strong>
-                    <span class="muted small">{o.city ?? 'Digital'} · {orderNumber(o.number)}</span>
+                    <span class="muted small">{o.city ?? 'Digital'} · {orderNumber(o.number)} · pagado {timeAgo(o.paidAt)}</span>
                   </span>
                   <span class="li-side">
                     <span class="price">{formatCOP(o.total)}</span>
@@ -216,11 +222,11 @@ const barH = (v: number) => Math.max(v === 0 ? 3 : 10, Math.round((v / maxDay) *
     <article class="card security">
       <div class="card-head"><h2>Tu seguridad</h2><Icon name="shield" size={22} class="muted" /></div>
       <ul class="checks">
-        <li><span class="check ok"><Icon name="check" size={14} /></span> Verificación en dos pasos activa</li>
+        <li><span class="tick ok"><Icon name="check" size={14} /></span> Verificación en dos pasos activa</li>
         <li>
           {hasPasskey
-            ? <><span class="check ok"><Icon name="check" size={14} /></span> Passkey configurada</>
-            : <><span class="check"><Icon name="plus" size={14} /></span> <span><a href="/admin/cuenta">Agrega una passkey</a> para entrar con tu huella</span></>}
+            ? <><span class="tick ok"><Icon name="check" size={14} /></span> Entrada con huella o rostro activa</>
+            : <><span class="tick"><Icon name="plus" size={14} /></span> <span><a href="/admin/cuenta">Activa la entrada con huella o rostro</a> para no escribir la contraseña cada vez</span></>}
         </li>
       </ul>
     </article>
@@ -232,7 +238,8 @@ const barH = (v: number) => Math.max(v === 0 ? 3 : 10, Math.round((v / maxDay) *
   .hello h1 { margin-bottom: 6px; }
   .quick { display: flex; gap: 10px; flex-wrap: wrap; }
   .attention { display: flex; align-items: center; gap: 10px; text-decoration: none; }
-  .attention .go { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; font-weight: 500; }
+  .attention .go { margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 4px; font-weight: 500; }
+  .attention .charged { font-weight: 500; }
 
   .kpis { display: grid; gap: 16px; grid-template-columns: 1fr; align-items: stretch; }
   @media (min-width: 760px) { .kpis { grid-template-columns: 1fr 1.6fr 1fr; } }
@@ -285,6 +292,7 @@ const barH = (v: number) => Math.max(v === 0 ? 3 : 10, Math.round((v / maxDay) *
   .list li + li { border-top: 1px solid var(--line); }
   .li-main { min-width: 0; flex: 1; display: grid; }
   .li-main strong { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .li-main .small { overflow-wrap: anywhere; }
   .li-side { display: flex; align-items: center; gap: 10px; }
   .price { font-variant-numeric: tabular-nums; font-weight: 500; }
   @media (max-width: 520px) { .li-side { flex-direction: column; align-items: end; gap: 4px; } }
@@ -295,8 +303,8 @@ const barH = (v: number) => Math.max(v === 0 ? 3 : 10, Math.round((v / maxDay) *
 
   .checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
   .checks li { display: flex; align-items: center; gap: 10px; }
-  .check { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--warn-bg); color: var(--warn); flex: none; }
-  .check.ok { background: var(--ok-bg); color: var(--ok); }
+  .tick { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--warn-bg); color: var(--warn); flex: none; }
+  .tick.ok { background: var(--ok-bg); color: var(--ok); }
 </style>
 
 <script>

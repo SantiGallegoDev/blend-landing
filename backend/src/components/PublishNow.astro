@@ -1,0 +1,13 @@
+---
+// Va junto al aviso de "Guardado": el cambio ya quedó en el panel, pero la web todavía no lo muestra.
+// El botón grande publica de una vez y vuelve a la misma página.
+interface Props {
+  back: string;
+}
+const { back } = Astro.props;
+---
+<form method="post" action="/admin/publicar" class="publish-now">
+  <input type="hidden" name="back" value={back} />
+  <p><strong>La web todavía muestra la versión anterior.</strong> Cuando termines de hacer cambios, publícalos para que tus clientes los vean.</p>
+  <button type="submit" class="btn btn-solid btn-lg">Publicar ahora</button>
+</form>

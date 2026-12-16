@@ -9,7 +9,7 @@ import { ipOf, requireUser } from './shared';
 const chatInput = z.object({ id: z.uuid() });
 
 function requireBot() {
-  if (!telegramConfigured()) throw new ActionError({ code: 'BAD_REQUEST', message: 'Falta configurar TELEGRAM_BOT_TOKEN en Railway.' });
+  if (!telegramConfigured()) throw new ActionError({ code: 'BAD_REQUEST', message: 'Las alertas están apagadas: falta conectar el bot de Telegram.' });
 }
 
 async function findChat(id: string) {
@@ -19,7 +19,7 @@ async function findChat(id: string) {
 }
 
 const fail = (err: unknown, fallback: string) =>
-  new ActionError({ code: 'BAD_REQUEST', message: err instanceof Error ? `${fallback}: ${err.message}` : fallback });
+  new ActionError({ code: 'BAD_REQUEST', message: err instanceof Error ? `${fallback}. Detalle técnico: ${err.message}` : `${fallback}.` });
 
 export const alerts = {
   linkCode: defineAction({
@@ -28,7 +28,7 @@ export const alerts = {
       const me = requireUser(ctx, 'alertas');
       requireBot();
       try {
-        // Sin webhook el bot no recibiría el código: se asegura antes de entregarlo.
+        // Sin la conexión (webhook) el bot no recibiría el código: se asegura antes de entregarlo.
         await ensureWebhook();
         const link = await createLinkCode(me.id);
         await audit({ userId: me.id, action: 'telegram.link_code', entity: 'telegram_chat', ip: ipOf(ctx) });
@@ -47,7 +47,7 @@ export const alerts = {
       try {
         await ensureWebhook(true);
       } catch (err) {
-        throw fail(err, 'No se pudo registrar el webhook');
+        throw fail(err, 'No se pudo reconectar el bot');
       }
     },
   }),
@@ -60,6 +60,7 @@ export const alerts = {
       const chat = await findChat(id);
       await db.update(schema.telegramChat).set({ enabled, ...(enabled ? { lastError: null } : {}), updatedAt: new Date() }).where(eq(schema.telegramChat.id, id));
       await audit({ userId: me.id, action: enabled ? 'telegram.chat_enable' : 'telegram.chat_disable', entity: 'telegram_chat', entityId: id, after: { title: chat.title }, ip: ipOf(ctx) });
+      return { message: enabled ? `${chat.title} vuelve a recibir avisos.` : `${chat.title} quedó en pausa: no recibirá avisos hasta que lo actives.` };
     },
   }),
 
@@ -83,7 +84,7 @@ export const alerts = {
       requireBot();
       const chat = await findChat(id);
       try {
-        await sendToChat(chat, `🔔 Prueba de alertas de <b>Blend</b>, enviada por ${me.name.replace(/[<>&]/g, '')}. Aquí van a llegar las compras nuevas.`);
+        await sendToChat(chat, `🔔 Prueba de alertas de <b>Blend</b>, enviada por ${me.name.replace(/[<>&]/g, '')}. Aquí van a llegar las compras nuevas y los pedidos que necesiten revisión.`);
       } catch (err) {
         throw fail(err, 'Telegram no aceptó el mensaje');
       }

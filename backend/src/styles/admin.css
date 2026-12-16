@@ -217,3 +217,84 @@ tbody tr:last-child td { border-bottom: 0; }
   .content > *:nth-child(n + 5) { animation-delay: .16s; }
 }
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+/* ── Ayudas comunes ────────────────────────────────────────────────────── */
+/* Texto solo para lectores de pantalla. */
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+.btn-lg { padding: 14px 24px; font-size: 16px; min-height: 52px; }
+.btn-block { width: 100%; }
+/* Línea de ayuda bajo un estado o un campo. */
+.help { font-size: 13px; color: var(--ink-2); }
+/* Casilla con su texto: toda la fila se puede tocar. */
+.check { display: flex; gap: 10px; align-items: center; }
+.check input { width: auto; flex: none; }
+/* Aviso con botones adentro (cambios sin publicar, sesión cerrada…). */
+.alert a { color: inherit; font-weight: 500; text-underline-offset: 3px; }
+.alert-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 10px; }
+/* "Guardado" + el botón grande para publicar de una vez. */
+.publish-now { display: grid; gap: 10px; padding: 14px 16px; border-radius: var(--r-sm); background: #FBEED3; border: 1px solid rgba(138, 90, 18, .22); color: var(--warn); font-size: 14px; }
+.publish-now .btn { justify-self: start; }
+/* Detalle que se abre al tocar ("Ver más"). */
+details.more-info > summary { cursor: pointer; font-size: 13px; color: var(--ink-2); text-decoration: underline; text-underline-offset: 3px; list-style: none; }
+details.more-info > summary::-webkit-details-marker { display: none; }
+details.more-info[open] > summary { margin-bottom: 6px; }
+/* Textos largos sin espacios (correos, direcciones) no ensanchan la página. */
+.wrap-any { overflow-wrap: anywhere; }
+
+/* ── Celular y tableta: dedos, no ratón ────────────────────────────────── */
+@media (max-width: 1023px) {
+  /* Con menos de 16 px el iPhone acerca la pantalla al tocar un campo. */
+  input, select, textarea { font-size: 16px; }
+  input.code { font-size: 24px; }
+  /* Botones y enlaces de acción de al menos 44 px de alto. */
+  .btn, .btn-sm { min-height: 44px; }
+  .btn-sm { padding: 8px 16px; font-size: 14px; }
+  .btn-link { min-height: 44px; display: inline-flex; align-items: center; }
+  input[type='checkbox'], input[type='radio'] { width: 24px; height: 24px; }
+  .check { min-height: 44px; }
+  .row { gap: 10px; }
+}
+
+/* ── Barra de guardar de los editores ──────────────────────────────────── */
+.savebar { display: grid; gap: 10px; }
+.savebar > .btn { width: 100%; }
+/* En celular y tableta queda fija abajo, encima del menú: "Guardar" siempre a la mano. */
+@media (max-width: 1023px) {
+  .savebar {
+    position: sticky;
+    bottom: calc(92px + env(safe-area-inset-bottom));
+    z-index: 12;
+    padding: 10px;
+    border-radius: 20px;
+    background: #fff;
+    border: 1px solid var(--line);
+    box-shadow: 0 14px 32px -16px rgba(42, 37, 32, .55);
+  }
+  .savebar .savehint, .savebar .wide-only { display: none; }
+  .savebar .publish-now { padding: 10px 12px; }
+  .savebar .publish-now .btn { justify-self: stretch; }
+}
+
+/* ── Tablas como tarjetas en el celular ────────────────────────────────── */
+/* Cada fila se vuelve una tarjeta y cada dato dice qué es (data-label), para no deslizar de lado. */
+@media (max-width: 760px) {
+  .card { padding: 18px 16px; }
+  table.cards, table.cards tbody { display: block; }
+  table.cards thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  table.cards tr {
+    display: grid;
+    gap: 8px;
+    padding: 14px;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    background: rgba(255, 255, 255, .6);
+  }
+  table.cards tr + tr { margin-top: 12px; }
+  table.cards td { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 12px; padding: 0; border: 0; text-align: right; min-width: 0; overflow-wrap: anywhere; }
+  table.cards td[data-label]::before { content: attr(data-label); flex: none; font-size: 12px; font-weight: 500; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-3); text-align: left; }
+  /* La celda principal (nombre, número) y las de acciones van a todo el ancho. */
+  table.cards td.cell-main, table.cards td.cell-actions { display: block; text-align: left; }
+  table.cards td.cell-actions { padding-top: 4px; }
+  table.cards td:empty { display: none; }
+  .table-wrap { overflow-x: visible; margin: 0; padding: 0; }
+}

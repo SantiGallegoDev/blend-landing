@@ -4,10 +4,10 @@ import AdminLayout from '../../layouts/AdminLayout.astro';
 import { db, schema } from '../../db';
 import { requirePermission } from '../../lib/guard';
 import { formatDate } from '../../lib/format';
-import { actionLabel } from '../../lib/audit-labels';
+import { LINK_MARK, actionLabel, auditDetails } from '../../lib/audit-labels';
 import { positiveInt } from '../../lib/params';
 
-const denied = requirePermission(Astro, 'actividad');
+const denied = await requirePermission(Astro, 'actividad');
 if (denied) return denied;
 
 const PAGE = 50;
@@ -22,28 +22,48 @@ const rows = await db
   .limit(PAGE + 1);
 const hasMore = rows.length > PAGE;
 const page = rows.slice(0, PAGE);
-
-const describe = (value: unknown) => (value ? JSON.stringify(value) : '');
+// El detalle en una frase (con el pedido o el producto enlazado), no los datos crudos.
+const details = await auditDetails(page.map((r) => r.log));
+const parts = (text: string) => {
+  const at = text.indexOf(LINK_MARK);
+  return at < 0 ? { lead: text, tail: '', inline: false } : { lead: text.slice(0, at), tail: text.slice(at + LINK_MARK.length), inline: true };
+};
 ---
 <AdminLayout title="Actividad">
   <div>
     <h1>Actividad</h1>
-    <p class="muted">Todo cambio en el panel queda registrado aquí: quién, qué y desde dónde.</p>
+    <p class="muted">Todo cambio en el panel queda registrado aquí: quién lo hizo, qué cambió y cuándo.</p>
   </div>
   <section class="card">
     <div class="table-wrap">
-      <table>
-        <thead><tr><th>Fecha</th><th>Quién</th><th>Acción</th><th>Detalle</th><th>IP</th></tr></thead>
+      <table class="cards log">
+        <thead><tr><th>Fecha</th><th>Quién</th><th>Acción</th><th>Detalle</th></tr></thead>
         <tbody>
-          {page.map(({ log, name, email }) => (
-            <tr>
-              <td class="small nowrap">{formatDate(log.createdAt)}</td>
-              <td class="small">{name ?? <span class="muted">{log.action === 'auth.login_failed' ? log.entityId : '—'}</span>}{email && <div class="muted">{email}</div>}</td>
-              <td>{actionLabel[log.action] ?? log.action}</td>
-              <td class="small mono detail">{[describe(log.before), describe(log.after)].filter(Boolean).join(' → ')}</td>
-              <td class="small mono">{log.ip ?? '—'}</td>
-            </tr>
-          ))}
+          {page.map(({ log, name, email }) => {
+            const d = details.get(log.id) ?? { text: '' };
+            const t = parts(d.text);
+            return (
+              <tr>
+                <td class="small nowrap" data-label="Fecha">{formatDate(log.createdAt)}</td>
+                <td class="small who" data-label="Quién"><span>{name ?? <span class="muted">{log.action === 'auth.login_failed' ? log.entityId : '—'}</span>}{email && <span class="muted mail">{email}</span>}</span></td>
+                <td class="cell-main act">{actionLabel[log.action] ?? log.action}</td>
+                <td class="small cell-main detail">
+                  {(d.text || d.link) && (
+                    <p>
+                      {t.lead}{d.link && t.inline && <a href={d.link.href}>{d.link.label}</a>}{t.tail}
+                      {d.link && !t.inline && <>{' '}<a href={d.link.href}>{d.link.label}</a></>}
+                    </p>
+                  )}
+                  {log.ip && (
+                    <details class="more-info">
+                      <summary>Desde dónde</summary>
+                      <span class="mono">Dirección IP: {log.ip}</span>
+                    </details>
+                  )}
+                </td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </div>
@@ -54,6 +74,15 @@ const describe = (value: unknown) => (value ? JSON.stringify(value) : '');
 
 <style>
   .nowrap { white-space: nowrap; }
-  .detail { max-width: 320px; word-break: break-word; }
+  .who > span { display: grid; }
+  .mail { overflow-wrap: anywhere; }
+  .detail { max-width: 420px; overflow-wrap: anywhere; }
+  .detail p + details { margin-top: 4px; }
   .more { margin-top: 16px; }
+  @media (max-width: 760px) {
+    /* En el celular: primero qué pasó, luego el detalle, y al final quién y cuándo. */
+    .log .act { order: -2; font-weight: 500; }
+    .log .detail { order: -1; max-width: none; }
+    .log .who > span { text-align: right; }
+  }
 </style>

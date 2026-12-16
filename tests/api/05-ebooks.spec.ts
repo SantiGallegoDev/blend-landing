@@ -21,7 +21,7 @@ async function buyEbook(request: APIRequestContext, tag = 'lector') {
 test.describe('entrega de e-books', () => {
   test('al pagar llega el correo con el enlace y el PDF se descarga', async ({ request }) => {
     const { order, mail, link } = await buyEbook(request);
-    expect(mail.subject).toBe(`Tus e-books de Blend · pedido ${order.number}`);
+    expect(mail.subject).toBe(`Blend: tus e-books del pedido ${order.number}`);
     expect(await db.order(order.id)).toMatchObject({ status: 'paid', fulfillment: 'not_required', stock_state: 'none' });
     const [grant] = await db.grants(order.id);
     expect(grant).toMatchObject({ downloads: 0, max_downloads: 5, revoked_at: null });
@@ -115,7 +115,7 @@ test.describe('entrega de e-books', () => {
   test('pedido mixto: el correo trae el enlace y los datos de entrega', async ({ request }) => {
     const order = await paidOrder(request, { items: [{ variantId: seed().ebook.variantId, qty: 1 }, { variantId: lata('sunset').id, qty: 1 }], customer: customer('mixto') });
     const mail = await waitForEmail({ to: order.customer.email, subject: order.number });
-    expect(mail.subject).toBe(`Pedido ${order.number} confirmado`);
+    expect(mail.subject).toBe(`Blend: tu pedido ${order.number} está confirmado`);
     expect(linksIn(mail.text).some((l) => l.startsWith(`${API_ORIGIN}/d/`))).toBe(true);
     expect(mail.text).toContain('Sunset');
     expect(await db.order(order.id)).toMatchObject({ has_digital: true, has_physical: true, fulfillment: 'pending' });

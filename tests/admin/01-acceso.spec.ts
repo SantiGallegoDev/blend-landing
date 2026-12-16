@@ -3,7 +3,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { ADMIN_ORIGIN, API_ORIGIN, OWNER_STATE } from '../setup/env';
 import {
-  NO_SESSION, SESSION_COOKIE, TRUST_COOKIE, apiSignIn, auditMark, auditSince, callAction, createStaff, ensureOwnerState, pageAs, panelApi, randomIp,
+  NO_SESSION, SESSION_COOKIE, TRUST_COOKIE, actionError, apiSignIn, auditMark, auditSince, callAction, createStaff, ensureOwnerState, pageAs, panelApi, randomIp,
   removeStaff, signIn, wrongTotp, type Staff,
 } from '../helpers/admin';
 import { db, sql } from '../helpers/db';
@@ -80,7 +80,9 @@ test.describe('sin sesión', () => {
       multipart: { file: { name: 'x.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 intruso') } },
       maxRedirects: 0,
     });
-    expect(upload.status()).toBe(302);
+    // Las subidas responden 401 con el aviso: una redirección al inicio de sesión se veía como "subido".
+    expect(upload.status()).toBe(401);
+    expect(await upload.json()).toEqual({ error: 'Tu sesión se cerró. Entra de nuevo y vuelve a guardar.', code: 'SESSION' });
     const download = await api.get(`/admin/api/productos/${seed().ebook.productId}/archivo`, { maxRedirects: 0 });
     expect(download.status()).toBe(302);
     expect(download.headers().location).toContain('/admin/login');
@@ -234,10 +236,12 @@ test.describe('contraseña y código', () => {
 test.describe('bloqueos por intentos', () => {
   test('cinco contraseñas erradas bloquean la cuenta 15 minutos, aunque después llegue la correcta', async ({ page }) => {
     const api = await panelApi();
+    let wrongPassword: unknown;
     for (let i = 0; i < 5; i++) {
       // Cada intento desde una IP distinta: el bloqueo es de la cuenta, no del origen.
       const res = await api.post('/admin/api/auth/sign-in/email', { data: { email: staff.email, password: `clave-errada-${i}` }, headers: { 'x-forwarded-for': randomIp() } });
       expect(res.status(), `intento ${i + 1}`).toBe(401);
+      wrongPassword = await res.json();
     }
     const [guard] = await sql<{ failures: number; locked_until: Date }[]>`select failures, locked_until from login_guard where email = ${staff.email}`;
     expect(guard.failures).toBe(5);
@@ -245,13 +249,31 @@ test.describe('bloqueos por intentos', () => {
     expect(minutes).toBeGreaterThan(14);
     expect(minutes).toBeLessThanOrEqual(15);
 
-    // Con la contraseña correcta responde lo mismo que con una errada: no revela el bloqueo.
+    // Bloqueada: lo dice con claridad (antes respondía "correo o contraseña incorrectos" y parecía que la
+    // contraseña estaba mal). Ni con la contraseña correcta entra.
+    const LOCKED = 'Demasiados intentos. Espera 15 minutos e inténtalo de nuevo.';
     await signIn(page, { email: staff.email, password: staff.password });
-    await expect(errorBox(page)).toHaveText(GENERIC_ERROR);
+    await expect(errorBox(page)).toHaveText(LOCKED);
     await expect(page.locator('#code-step')).toBeHidden();
     const good = await api.post('/admin/api/auth/sign-in/email', { data: { email: staff.email, password: staff.password }, headers: { 'x-forwarded-for': randomIp() } });
-    expect(good.status()).toBe(401);
-    expect(((await good.json()) as { message: string }).message).toBe(GENERIC_ERROR);
+    expect(good.status()).toBe(429);
+    expect(((await good.json()) as { message: string }).message).toBe(LOCKED);
+
+    // El aviso es el mismo para un correo que no existe: no revela qué cuentas hay en el panel.
+    const ghost = `no-existe.${Date.now()}@equipo.test`;
+    try {
+      for (let i = 0; i < 5; i++) {
+        const res = await api.post('/admin/api/auth/sign-in/email', { data: { email: ghost, password: `clave-errada-${i}` }, headers: { 'x-forwarded-for': randomIp() } });
+        expect(res.status(), `intento ${i + 1} con un correo que no existe`).toBe(401);
+        // Responde exactamente lo mismo que con una cuenta real y la contraseña errada.
+        expect(await res.json()).toEqual(wrongPassword);
+      }
+      const sixth = await api.post('/admin/api/auth/sign-in/email', { data: { email: ghost, password: 'otra-clave-mas' }, headers: { 'x-forwarded-for': randomIp() } });
+      expect(sixth.status()).toBe(429);
+      expect(((await sixth.json()) as { message: string }).message).toBe(LOCKED);
+    } finally {
+      await db.clearLoginGuard(ghost);
+    }
 
     // Cuando pasa el bloqueo, entrar bien borra la cuenta de fallos.
     await sql`update login_guard set locked_until = now() - interval '1 minute' where email = ${staff.email}`;
@@ -299,7 +321,7 @@ test.describe('bloqueos por intentos', () => {
     // Bloqueada: ni con contraseña y código correctos.
     await db.clearRateLimits();
     await signIn(page, staff);
-    await expect(errorBox(page)).toHaveText('Demasiados intentos. Espera un momento.');
+    await expect(errorBox(page)).toHaveText('Demasiados códigos errados. Espera 15 minutos e inténtalo de nuevo.');
     await expect(page).toHaveURL(/\/admin\/login/);
     const closed = await page.context().request.get('/admin', { maxRedirects: 0 });
     expect(closed.status()).toBe(302);
@@ -507,11 +529,13 @@ test.describe('cuenta sin 2FA', () => {
       const stock = await db.stock(v.id);
       const hooks = (await mocks.vercelHooks()).length;
       const api = await panelApi({ state: rookie.state });
+      // Las acciones que el panel manda por debajo no se redirigen (parecería que guardaron): responden 401.
       const action = await callAction(api, 'catalog.adjustStock', { variantId: v.id, mode: 'restock', quantity: 3 });
-      expect(action.status()).toBe(302);
-      expect(action.headers().location).toBe('/admin/seguridad/activar');
+      expect(await actionError(action)).toMatchObject({ status: 401, code: 'UNAUTHORIZED' });
       const delivery = await callAction(api, 'catalog.saveDelivery', { fee: 1, cities: ['Armenia'] });
-      expect(delivery.status()).toBe(302);
+      expect(delivery.status()).toBe(401);
+      const upload = await api.post(`/admin/api/productos/${seed().ebook.productId}/imagenes`, { multipart: { files: { name: 'foto.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('x') } }, maxRedirects: 0 });
+      expect(upload.status()).toBe(401);
       const publish = await api.post('/admin/publicar', { form: { back: '/admin' }, maxRedirects: 0 });
       expect(publish.headers().location).toBe('/admin/seguridad/activar');
       const remember = await api.post('/admin/recordar', { maxRedirects: 0 });

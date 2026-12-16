@@ -2,6 +2,7 @@ import { defineMiddleware } from 'astro:middleware';
 import { auth, REMEMBER_DAYS } from './lib/auth';
 import { env, isProd } from './env';
 import { startJobs } from './lib/jobs';
+import { SESSION_CLOSED } from './lib/session-message';
 
 startJobs();
 
@@ -40,6 +41,20 @@ const API_HOST = new URL(env.API_ORIGIN).host;
 
 const notFound = () => new Response('No encontrado', { status: 404 });
 
+// Lo que el panel manda por debajo (guardar, subir fotos, acciones) no puede seguir una redirección al
+// inicio de sesión: recibiría una página en vez de datos y la pantalla diría que todo salió bien.
+// A esas peticiones se les responde 401 con un mensaje claro; las páginas sí se redirigen.
+const isBackground = (ctx: { url: URL; request: Request }) =>
+  ctx.url.pathname.startsWith('/_actions/') || (ctx.url.pathname.startsWith('/admin/api/') && ctx.request.method !== 'GET' && ctx.request.method !== 'HEAD');
+
+function sessionClosed(pathname: string) {
+  // Las acciones de Astro esperan este formato para entregar el mensaje al código de la página.
+  const body = pathname.startsWith('/_actions/')
+    ? { type: 'AstroActionError', code: 'UNAUTHORIZED', status: 401, message: SESSION_CLOSED }
+    : { error: SESSION_CLOSED, code: 'SESSION' };
+  return new Response(JSON.stringify(body), { status: 401, headers: { 'Content-Type': 'application/json' } });
+}
+
 export const onRequest = defineMiddleware(async (ctx, next) => {
   const { pathname, host } = ctx.url;
   // El healthcheck de Railway llega con su propio Host.
@@ -67,7 +82,7 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   // hay que pasarla al navegador o la cookie vence aunque haya actividad.
   const { headers: authHeaders, response: data } = await auth.api.getSession({ headers: ctx.request.headers, returnHeaders: true });
   if (!data || data.user.disabled) {
-    if (pathname.startsWith('/_actions/')) return new Response(null, { status: 401 });
+    if (isBackground(ctx)) return securityHeaders(sessionClosed(pathname), 'admin');
     return ctx.redirect(`/admin/login?next=${encodeURIComponent(pathname)}`);
   }
 
@@ -75,10 +90,12 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   const remembered = new Date(data.session.expiresAt).getTime() - Date.now() > REMEMBERED_AFTER_MS;
   if (Date.now() - new Date(data.session.createdAt).getTime() > (remembered ? MAX_REMEMBERED_MS : MAX_SESSION_MS)) {
     await auth.api.revokeSession({ headers: ctx.request.headers, body: { token: data.session.token } });
+    if (isBackground(ctx)) return securityHeaders(sessionClosed(pathname), 'admin');
     return ctx.redirect('/admin/login?expirada=1');
   }
 
   if (!data.user.twoFactorEnabled && !SETUP_ONLY.some((re) => re.test(pathname))) {
+    if (isBackground(ctx)) return securityHeaders(sessionClosed(pathname), 'admin');
     return ctx.redirect('/admin/seguridad/activar');
   }
 

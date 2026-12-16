@@ -6,6 +6,7 @@ import { db, sql } from '../helpers/db';
 import { mocks } from '../helpers/mocks';
 
 const PUBLISHING = 'Publicando: la web se actualiza en 1 o 2 minutos.';
+const PUBLISH_FAILED = 'No se pudo publicar: la web no respondió. Tus cambios siguen guardados. Inténtalo de nuevo en un momento.';
 let snapshot: CatalogSnapshot;
 test.beforeAll(async () => {
   await ensureOwnerState();
@@ -90,6 +91,75 @@ test('publicar exige sesión y venir del propio panel, y después solo vuelve a 
   expect(res.headers().location).toContain('/admin/login');
   await anonymous.dispose();
   expect(await hooks()).toBe(expected);
+});
+
+// P9 de la auditoría del 15 dic 2026: si la web falla o no contesta al publicar, el panel no se queda
+// en una página de error: vuelve a donde estaba con el aviso, deja el intento en Actividad y permite reintentar.
+test('si la web responde con error al publicar, el panel vuelve con el aviso, lo deja registrado y se puede reintentar', async ({ page }) => {
+  await setSetting('published_at', new Date(Date.now() - 60_000).toISOString());
+  await touchCatalog();
+  await page.goto('/admin/inventario');
+  const hooks = (await mocks.vercelHooks()).length;
+  const publishedBefore = await setting('published_at');
+  const mark = await auditMark();
+
+  await mocks.failVercel('status', 1, 500);
+  await publishButton(page).click();
+  await expect(page).toHaveURL(/\/admin\/inventario\?publicado=0&estado=500$/);
+  await expect(page.locator('main > .alert-bad')).toHaveText(PUBLISH_FAILED);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Inventario');
+  // Nada quedó como publicado: el aviso de cambios sin publicar sigue ahí.
+  await expect(publishButton(page)).toBeVisible();
+  expect(await setting('published_at')).toBe(publishedBefore);
+  expect((await mocks.vercelHooks()).length).toBe(hooks);
+  expect(await auditSince(mark, 'site.publish')).toHaveLength(0);
+  expect(await auditSince(mark, 'site.publish_failed')).toMatchObject([{ user_id: (await ownerRow()).id, after: { message: PUBLISH_FAILED, status: 500, reason: null } }]);
+
+  // En Actividad se lee qué pasó.
+  await page.goto('/admin/actividad');
+  const row = page.locator('section.card tbody tr').first();
+  await expect(row).toContainText('Intentó publicar y falló');
+  await expect(row).toContainText(PUBLISH_FAILED);
+
+  // El segundo intento sale bien.
+  await page.goto('/admin/inventario');
+  await publishButton(page).click();
+  await expect(page).toHaveURL(/\/admin\/inventario\?publicado=1$/);
+  await expect(page.locator('main > .alert-ok')).toHaveText(PUBLISHING);
+  await expect(publishButton(page)).toHaveCount(0);
+  expect((await mocks.vercelHooks()).length).toBe(hooks + 1);
+});
+
+test('si la web corta la conexión o se queda sin contestar, publicar no rompe el panel ni lo deja esperando', async ({ page }) => {
+  await setSetting('published_at', new Date(Date.now() - 60_000).toISOString());
+  await touchCatalog();
+  const publishedBefore = await setting('published_at');
+  const mark = await auditMark();
+
+  // Conexión cortada.
+  await page.goto('/admin/productos');
+  await mocks.failVercel('drop', 1);
+  await publishButton(page).click();
+  await expect(page).toHaveURL(/\/admin\/productos\?publicado=0&motivo=red$/);
+  await expect(page.locator('main > .alert-bad')).toHaveText(PUBLISH_FAILED);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Productos');
+  await expect(publishButton(page)).toBeVisible();
+
+  // Sin respuesta: a los 10 segundos se da por fallido.
+  await mocks.failVercel('hang', 1);
+  const started = Date.now();
+  await publishButton(page).click();
+  await expect(page).toHaveURL(/\/admin\/productos\?publicado=0&motivo=red$/, { timeout: 25_000 });
+  expect(Date.now() - started).toBeLessThan(20_000);
+  await expect(page.locator('main > .alert-bad')).toHaveText(PUBLISH_FAILED);
+  await expect(publishButton(page)).toBeVisible();
+
+  expect(await setting('published_at')).toBe(publishedBefore);
+  const failures = await auditSince(mark, 'site.publish_failed');
+  expect(failures).toHaveLength(2);
+  for (const f of failures) expect(f.after).toMatchObject({ message: PUBLISH_FAILED, status: null, reason: 'network' });
+  // La dirección secreta con la que se publica no queda en el registro.
+  expect(JSON.stringify(failures)).not.toContain('/vercel/hook');
 });
 
 // CORREGIDO el 15 dic 2026; así fallaba antes (seguridad, bajo): el aviso verde/rojo de arriba del panel muestra cualquier texto que llegue en

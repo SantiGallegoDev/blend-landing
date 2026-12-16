@@ -3,19 +3,19 @@ import { env } from '../../env';
 import { json, overLimit, preflight } from '../../lib/api';
 import { clientIp } from '../../lib/ip';
 import { paymentsConfigured } from '../../lib/mercadopago';
-import { checkoutInput, CheckoutError, createCheckout } from '../../lib/orders';
+import { checkoutInput, CheckoutError, createCheckout, PAYMENTS_OFF } from '../../lib/orders';
 
 // Crea el pedido, aparta el stock y devuelve el enlace de pago de Mercado Pago.
 export const POST: APIRoute = async ({ request }) => {
   // Solo desde la web: el navegador manda Origin y otra página no lo puede falsificar.
   if (request.headers.get('origin') !== env.SITE_ORIGIN) return json(request, { error: 'Origen no permitido.' }, { status: 403 });
-  if (!paymentsConfigured()) return json(request, { error: 'Los pagos en línea todavía no están activos.' }, { status: 503 });
+  if (!paymentsConfigured()) return json(request, { error: PAYMENTS_OFF }, { status: 503 });
 
   const ip = clientIp(request);
   if (await overLimit(`checkout:${ip ?? 'sin-ip'}`, 10, 10 * 60)) {
-    return json(request, { error: 'Demasiados intentos. Espera unos minutos.' }, { status: 429 });
+    return json(request, { error: 'Hiciste demasiados intentos seguidos. Espera unos minutos e inténtalo de nuevo.' }, { status: 429 });
   }
-  if (Number(request.headers.get('content-length') ?? 0) > 32_000) return json(request, { error: 'Pedido demasiado grande.' }, { status: 413 });
+  if (Number(request.headers.get('content-length') ?? 0) > 32_000) return json(request, { error: 'El pedido es demasiado grande para enviarlo por la web. Escríbenos por WhatsApp.' }, { status: 413 });
 
   const parsed = checkoutInput.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
@@ -30,7 +30,7 @@ export const POST: APIRoute = async ({ request }) => {
   } catch (err) {
     if (err instanceof CheckoutError) return json(request, { error: err.message }, { status: err.status });
     console.error('checkout', err);
-    return json(request, { error: 'Algo salió mal. Intenta de nuevo.' }, { status: 500 });
+    return json(request, { error: 'Algo salió mal de nuestro lado. Inténtalo de nuevo; si sigue, escríbenos por WhatsApp.' }, { status: 500 });
   }
 };
 

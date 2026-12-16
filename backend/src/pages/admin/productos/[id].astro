@@ -3,16 +3,16 @@ import { asc, eq } from 'drizzle-orm';
 import AdminLayout from '../../../layouts/AdminLayout.astro';
 import { db, schema } from '../../../db';
 import { imageRoles } from '../../../db/schema';
-import { requirePermission } from '../../../lib/guard';
+import { notFoundPage, requirePermission } from '../../../lib/guard';
 import { roleImageLabel } from '../../../lib/format';
 import { adminMediaUrl } from '../../../lib/media';
 import { isUuid } from '../../../lib/params';
 
-const denied = requirePermission(Astro, 'productos');
+const denied = await requirePermission(Astro, 'productos');
 if (denied) return denied;
 
 const p = isUuid(Astro.params.id) ? await db.query.product.findFirst({ where: eq(schema.product.id, Astro.params.id) }) : undefined;
-if (!p) return new Response('No encontrado', { status: 404 });
+if (!p) return await notFoundPage(Astro);
 const variants = await db.query.variant.findMany({ where: eq(schema.variant.productId, p.id), orderBy: [asc(schema.variant.sortOrder)] });
 const images = await db.query.productImage.findMany({ where: eq(schema.productImage.productId, p.id), orderBy: [asc(schema.productImage.sortOrder)] });
 
@@ -36,7 +36,10 @@ const kb = (n: number) => (n > 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB
         <h2>General</h2>
         <div class="two">
           <label class="field"><span>Nombre</span><input data-field="name" value={p.name} maxlength="80" required /></label>
-          <label class="field"><span>Slug (URL)</span><input data-field="slug" value={p.slug} maxlength="60" pattern="[a-z0-9-]+" required /></label>
+          <div class="stack-sm">
+            <label class="field"><span>Dirección en la web</span><input data-field="slug" value={p.slug} maxlength="60" pattern="[a-z0-9-]+" autocapitalize="none" spellcheck="false" required /></label>
+            <p class="help">Es el final del enlace del producto: /{isDrink ? 'bebidas' : 'digital'}/<strong>{p.slug}</strong>. En minúsculas, con guiones en vez de espacios. Si el producto ya se está vendiendo, mejor no la cambies.</p>
+          </div>
         </div>
         <label class="field">
           <span>Frase corta</span>
@@ -48,7 +51,7 @@ const kb = (n: number) => (n > 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB
         </label>
         <label class="field">
           <span>Descripción para Google <small class="muted" data-count="seoDescription"></small></span>
-          <textarea data-field="seoDescription" rows="2" maxlength="320">{p.seoDescription}</textarea>
+          <textarea data-field="seoDescription" rows="2" maxlength="320" placeholder="Déjala vacía y se arma sola con ingredientes, tamaño y precio.">{p.seoDescription}</textarea>
         </label>
       </section>
 
@@ -66,7 +69,7 @@ const kb = (n: number) => (n > 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB
             <label class="field"><span>Volumen</span><input data-field="volume" value={p.volume ?? ''} maxlength="40" placeholder="330 ml" /></label>
             <label class="field">
               <span>Color del sabor</span>
-              <span class="color"><input type="color" data-color-for="flavorColor" value={p.flavorColor ?? '#CBA781'} aria-label="Elegir color" /><input data-field="flavorColor" value={p.flavorColor ?? ''} maxlength="7" placeholder="#RRGGBB" /></span>
+              <span class="color"><input type="color" data-color-for="flavorColor" value={p.flavorColor ?? '#CBA781'} aria-label="Elegir color" /><input data-field="flavorColor" value={p.flavorColor ?? ''} maxlength="7" placeholder="Toca el cuadro" autocapitalize="characters" spellcheck="false" /></span>
             </label>
           </div>
           <div class="three">
@@ -125,10 +128,10 @@ const kb = (n: number) => (n > 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB
             : 'Normalmente una sola variante (PDF). Puedes crear otras, por ejemplo una edición con extras.'}
         </p>
         <div class="table-wrap">
-          <table class="variants">
+          <table class="variants cards">
             <thead>
               <tr>
-                <th>Nombre</th><th>SKU</th><th>Precio (COP)</th>
+                <th>Nombre</th><th>Código interno</th><th>Precio (COP)</th>
                 {isDrink && <th>Stock</th>}
                 {isDrink && <th>Alerta</th>}
                 <th>Activa</th><th></th>
@@ -137,19 +140,22 @@ const kb = (n: number) => (n > 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB
             <tbody id="variants">
               {variants.map((v) => (
                 <tr data-variant data-id={v.id} data-stock-seen={v.stock}>
-                  <td><input data-k="name" value={v.name} maxlength="80" aria-label="Nombre de la variante" /></td>
-                  <td><input data-k="sku" value={v.sku ?? ''} maxlength="40" aria-label="SKU" /></td>
-                  <td><input data-k="price" type="number" value={v.price} min="1" step="100" aria-label="Precio" /></td>
-                  {isDrink && <td><input data-k="stock" type="number" value={v.stock} min="0" aria-label="Stock" /></td>}
-                  {isDrink && <td><input data-k="lowStock" type="number" value={v.lowStock} min="0" aria-label="Alerta de stock bajo" /></td>}
-                  <td class="center"><input data-k="active" type="checkbox" checked={v.active} aria-label="Activa" /></td>
-                  <td><button type="button" class="btn btn-sm btn-danger" data-remove aria-label="Quitar variante">×</button></td>
+                  <td class="v-name" data-label="Nombre"><input data-k="name" value={v.name} maxlength="80" aria-label="Nombre de la variante" /></td>
+                  <td data-label="Código interno (opcional)"><input data-k="sku" value={v.sku ?? ''} maxlength="40" aria-label="Código interno (opcional)" /></td>
+                  <td data-label="Precio (COP)"><input data-k="price" type="number" inputmode="numeric" value={v.price} min="1" step="100" aria-label="Precio" /></td>
+                  {isDrink && <td data-label="Stock"><input data-k="stock" type="number" inputmode="numeric" value={v.stock} min="0" aria-label="Stock" /></td>}
+                  {isDrink && <td data-label="Avisar si quedan"><input data-k="lowStock" type="number" inputmode="numeric" value={v.lowStock} min="0" aria-label="Alerta de stock bajo" /></td>}
+                  <td class="center v-active" data-label="Activa (se vende)"><input data-k="active" type="checkbox" checked={v.active} aria-label="Activa" /></td>
+                  <td class="v-remove"><button type="button" class="btn btn-sm btn-danger" data-remove aria-label="Quitar variante">×</button></td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
-        {isDrink && <p class="small muted">El stock que cambies aquí queda registrado como ajuste en Inventario.</p>}
+        <p class="small muted">
+          El código interno es opcional: sirve solo si llevas tus propias referencias.
+          {isDrink && ' El stock que cambies aquí queda registrado como ajuste en Inventario. “Avisar si quedan” es la cantidad con la que el panel te alerta que se está acabando.'}
+        </p>
       </section>
 
       <section class="card stack">
@@ -161,10 +167,10 @@ const kb = (n: number) => (n > 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB
           </label>
         </div>
         <p class="small muted">
-          Haz clic sobre la foto para elegir el punto que nunca se recorta. JPG, PNG, WebP o AVIF hasta 20 MB.
+          Toca la foto para marcar el punto que nunca se recorta. JPG, PNG, WebP o AVIF de hasta 20 MB cada una.
           {isDrink ? ' "Tarjeta" se usa en el catálogo; "Portada de ficha" arriba de la ficha.' : ' "Portada del e-book" reemplaza la portada tipográfica.'}
         </p>
-        <p class="small muted" id="upload-status" hidden></p>
+        <p class="small muted" id="upload-status" role="status" hidden></p>
         <div id="images" class="images">
           {images.map((img) => (
             <div class="img" data-image data-id={img.id}>
@@ -207,7 +213,8 @@ const kb = (n: number) => (n > 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB
             <option value="archived" selected={p.status === 'archived'}>Archivado</option>
           </select>
         </label>
-        <label class="field"><span>Orden en el catálogo</span><input type="number" data-field="sortOrder" value={p.sortOrder} min="0" max="9999" /></label>
+        <p class="help">“Publicado” lo deja listo para la venta. La web lo muestra después de usar “Publicar cambios”.</p>
+        <label class="field"><span>Orden en el catálogo</span><input type="number" inputmode="numeric" data-field="sortOrder" value={p.sortOrder} min="0" max="9999" /></label>
       </section>
 
       {!isDrink && (
@@ -229,21 +236,29 @@ const kb = (n: number) => (n > 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB
       <div class="savebar">
         <p class="alert alert-bad small" id="error" role="alert" hidden></p>
         <p class="alert alert-ok small" id="ok" role="status" hidden></p>
+        <div class="publish-now" id="after-save" hidden>
+          <p><strong>La web todavía muestra la versión anterior.</strong> <span class="wide-only">Cuando termines de hacer cambios, publícalos para que tus clientes los vean.</span></p>
+          <button type="submit" form="publish-form" class="btn btn-solid btn-lg">Publicar ahora</button>
+        </div>
         <button type="submit" class="btn btn-solid" id="save">Guardar cambios</button>
-        <p class="small muted">Para que la web lo muestre, después usa “Publicar en la web”.</p>
+        <p class="small muted savehint">Para que la web lo muestre, después usa “Publicar cambios”.</p>
       </div>
     </aside>
+  </form>
+  <!-- Fuera del editor (un formulario no puede ir dentro de otro): lo usa el botón "Publicar ahora". -->
+  <form id="publish-form" method="post" action="/admin/publicar" hidden>
+    <input type="hidden" name="back" value={Astro.url.pathname} />
   </form>
 
   <template id="variant-row">
     <tr data-variant data-stock-seen="0">
-      <td><input data-k="name" maxlength="80" placeholder="Ej. 1 litro" aria-label="Nombre de la variante" /></td>
-      <td><input data-k="sku" maxlength="40" aria-label="SKU" /></td>
-      <td><input data-k="price" type="number" min="1" step="100" aria-label="Precio" /></td>
-      {isDrink && <td><input data-k="stock" type="number" value="0" min="0" aria-label="Stock" /></td>}
-      {isDrink && <td><input data-k="lowStock" type="number" value="5" min="0" aria-label="Alerta de stock bajo" /></td>}
-      <td class="center"><input data-k="active" type="checkbox" checked aria-label="Activa" /></td>
-      <td><button type="button" class="btn btn-sm btn-danger" data-remove aria-label="Quitar variante">×</button></td>
+      <td class="v-name" data-label="Nombre"><input data-k="name" maxlength="80" placeholder="Ej. 1 litro" aria-label="Nombre de la variante" /></td>
+      <td data-label="Código interno (opcional)"><input data-k="sku" maxlength="40" aria-label="Código interno (opcional)" /></td>
+      <td data-label="Precio (COP)"><input data-k="price" type="number" inputmode="numeric" min="1" step="100" aria-label="Precio" /></td>
+      {isDrink && <td data-label="Stock"><input data-k="stock" type="number" inputmode="numeric" value="0" min="0" aria-label="Stock" /></td>}
+      {isDrink && <td data-label="Avisar si quedan"><input data-k="lowStock" type="number" inputmode="numeric" value="5" min="0" aria-label="Alerta de stock bajo" /></td>}
+      <td class="center v-active" data-label="Activa (se vende)"><input data-k="active" type="checkbox" checked aria-label="Activa" /></td>
+      <td class="v-remove"><button type="button" class="btn btn-sm btn-danger" data-remove aria-label="Quitar variante">×</button></td>
     </tr>
   </template>
   <template id="faq-row">
@@ -278,15 +293,17 @@ const kb = (n: number) => (n > 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB
 <style>
   .head { display: flex; justify-content: space-between; align-items: end; }
   .grid { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr); align-items: start; }
-  @media (min-width: 1000px) { .grid { grid-template-columns: minmax(0, 1fr) 300px; } }
+  @media (min-width: 1024px) { .grid { grid-template-columns: minmax(0, 1fr) 300px; } }
   .col { display: grid; gap: 20px; min-width: 0; }
-  .side { position: sticky; top: 84px; }
+  @media (min-width: 1024px) { .side { position: sticky; top: 84px; } }
+  /* En celular y tableta la columna lateral se deshace: sus tarjetas siguen a las demás y
+     "Guardar cambios" queda fijo abajo, encima del menú, para no tener que bajar hasta el final. */
+  @media (max-width: 1023px) { .side { display: contents; } }
   .two { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
   .three { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
   .between { justify-content: space-between; }
   .label { font-size: 13px; font-weight: 500; }
-  .check { display: flex; gap: 8px; align-items: center; font-size: 14px; }
-  .check input { width: auto; }
+  .check { font-size: 14px; }
   .color { display: flex; gap: 8px; align-items: center; }
   .color input[type='color'] { width: 44px; height: 42px; padding: 4px; flex: none; }
   .faq { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr) auto; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
@@ -296,6 +313,7 @@ const kb = (n: number) => (n > 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB
   .variants input { padding: 8px; min-width: 70px; }
   .variants input[data-k='name'] { min-width: 140px; }
   .variants input[type='checkbox'] { width: 18px; height: 18px; min-width: 0; }
+  @media (max-width: 1023px) { .variants input[type='checkbox'] { width: 24px; height: 24px; } }
   .center { text-align: center; }
   .images { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
   .img { display: grid; gap: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 12px; align-content: start; }
@@ -304,24 +322,49 @@ const kb = (n: number) => (n > 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB
   .pin { position: absolute; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%; border: 2px solid #fff; background: rgba(42, 37, 32, .6); box-shadow: 0 0 0 1px rgba(0,0,0,.3); pointer-events: none; }
   .stack-sm { display: grid; gap: 8px; }
   .stack-sm .row select { width: auto; flex: 1; }
-  .savebar { display: grid; gap: 10px; }
+  #upload-status.alert { font-size: 14px; }
+  /* Variantes como tarjetas en el celular: cada dato con su nombre encima, sin deslizar de lado. */
+  @media (max-width: 760px) {
+    .variants tr { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+    .variants td { display: grid; gap: 4px; align-content: start; justify-content: stretch; text-align: left; padding: 0; }
+    .variants td.v-name { grid-column: 1 / -1; }
+    .variants td.v-active { display: flex; justify-content: flex-start; align-items: center; gap: 10px; }
+    .variants td.v-remove { display: flex; justify-content: flex-end; align-items: center; }
+    .variants td.v-remove .btn::after { content: ' Quitar'; white-space: pre; }
+    .variants input, .variants input[data-k='name'] { min-width: 0; width: 100%; padding: 10px; }
+    .images { grid-template-columns: minmax(0, 1fr); }
+    .faq { grid-template-columns: minmax(0, 1fr); }
+    .faq button { grid-column: 1; grid-row: auto; justify-self: start; }
+  }
   progress { width: 100%; }
 </style>
 
 <script>
   import { actions, isInputError } from 'astro:actions';
+  import { NETWORK_ERROR, panelFetch, readPanelXhr, runAction, showPanelError } from '../../../lib/panel-client';
 
   const form = document.getElementById('editor') as HTMLFormElement;
   const productId = form.dataset.id!;
   const isDrink = form.dataset.type === 'drink';
   const errorBox = document.getElementById('error')!;
   const okBox = document.getElementById('ok')!;
+  const afterSave = document.getElementById('after-save')!;
   let dirty = false;
+  // Fotos que la persona quitó a propósito: solo esas se borran al guardar.
+  const removedImages: string[] = [];
 
   const say = (box: HTMLElement | null, msg?: string) => {
-    errorBox.hidden = okBox.hidden = true;
+    errorBox.hidden = okBox.hidden = afterSave.hidden = true;
     if (box && msg) { box.textContent = msg; box.hidden = false; }
   };
+
+  // Al volver de guardar (la página se recarga para tomar los datos nuevos) se confirma y se ofrece publicar.
+  const SAVED_KEY = 'blend:guardado';
+  if (sessionStorage.getItem(SAVED_KEY) === location.pathname) {
+    say(okBox, 'Guardado.');
+    afterSave.hidden = false;
+  }
+  sessionStorage.removeItem(SAVED_KEY);
 
   // ── Recorte (focus) de cada foto ──
   function placePin(card: HTMLElement) {
@@ -351,7 +394,10 @@ const kb = (n: number) => (n > 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB
     const remove = target.closest('[data-remove]');
     if (remove) {
       const row = remove.closest('[data-variant], [data-faq], [data-image]') as HTMLElement;
-      if (row.matches('[data-image]') && !confirm('¿Quitar esta foto? Se borra al guardar.')) return;
+      if (row.matches('[data-image]')) {
+        if (!confirm('¿Quitar esta foto? Se borra al guardar.')) return;
+        if (row.dataset.id) removedImages.push(row.dataset.id);
+      }
       row.remove();
       dirty = true;
     }
@@ -385,7 +431,11 @@ const kb = (n: number) => (n > 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB
   const countSeo = () => (seoCount.textContent = `${seo.value.length}/160 recomendado`);
   seo.addEventListener('input', countSeo);
   countSeo();
-  form.addEventListener('input', () => (dirty = true));
+  form.addEventListener('input', () => {
+    dirty = true;
+    // Con cambios nuevos sin guardar, "Publicar ahora" ya no aplica: primero hay que guardar.
+    afterSave.hidden = true;
+  });
   window.addEventListener('beforeunload', (e) => { if (dirty) e.preventDefault(); });
 
   // ── Subida de fotos ──
@@ -395,14 +445,29 @@ const kb = (n: number) => (n > 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB
     if (!input.files?.length) return;
     const data = new FormData();
     for (const f of input.files) data.append('files', f);
-    uploadStatus.hidden = false;
-    uploadStatus.textContent = `Subiendo ${input.files.length} foto(s)…`;
-    const res = await fetch(`/admin/api/productos/${productId}/imagenes`, { method: 'POST', body: data });
-    const body = await res.json().catch(() => ({ error: 'No se pudo subir.' }));
+    const count = input.files.length;
+    const status = (msg: string, kind: '' | 'bad' | 'warn' = '') => {
+      uploadStatus.className = kind ? `alert alert-${kind}` : 'small muted';
+      uploadStatus.textContent = msg;
+      uploadStatus.hidden = false;
+    };
+    status(count === 1 ? 'Subiendo 1 foto…' : `Subiendo ${count} fotos…`);
+    let result: Awaited<ReturnType<typeof panelFetch>>;
+    try {
+      result = await panelFetch(`/admin/api/productos/${productId}/imagenes`, { method: 'POST', body: data }, 'No se pudieron subir las fotos. Inténtalo de nuevo.');
+    } catch (err) {
+      // Sesión cerrada o sin conexión: nunca se dice "Fotos subidas".
+      uploadStatus.className = 'alert alert-bad';
+      showPanelError(uploadStatus, err, 'No se pudieron subir las fotos. Inténtalo de nuevo.');
+      input.value = '';
+      return;
+    }
+    const { ok, body } = result;
     input.value = '';
-    if (!res.ok) { uploadStatus.textContent = body.error; return; }
-    uploadStatus.textContent = 'Fotos subidas. Completa su descripción y guarda.';
-    for (const img of body.images) {
+    if (!ok) return status(body.error, 'bad');
+    if (body.warning) status(`${body.warning} Completa la descripción de las que quedaron y guarda.`, 'warn');
+    else status('Fotos subidas. Completa su descripción y guarda.');
+    for (const img of body.images ?? []) {
       const card = append('image-card', 'images');
       card.dataset.id = img.id;
       const el = card.querySelector('img')!;
@@ -424,17 +489,23 @@ const kb = (n: number) => (n > 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB
     const data = new FormData();
     data.append('file', file);
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', `/admin/api/productos/${productId}/archivo`);
+    const url = `/admin/api/productos/${productId}/archivo`;
+    xhr.open('POST', url);
     xhr.upload.onprogress = (ev) => { progress.hidden = false; progress.value = (ev.loaded / ev.total) * 100; };
     xhr.onload = () => {
       progress.hidden = true;
       input.value = '';
-      const body = JSON.parse(xhr.responseText || '{}');
-      if (xhr.status !== 200) return say(errorBox, body.error ?? 'No se pudo subir el PDF.');
-      say(okBox, `PDF guardado: ${body.fileName}.`);
-      document.getElementById('file-info')!.textContent = `${body.fileName} · ${(body.fileSize / 1024 / 1024).toFixed(1)} MB`;
+      say(null);
+      try {
+        const { ok, body } = readPanelXhr(xhr, url, 'No se pudo subir el PDF. Inténtalo de nuevo.');
+        if (!ok) return say(errorBox, body.error);
+        say(okBox, `PDF guardado: ${body.fileName}.`);
+        document.getElementById('file-info')!.textContent = `${body.fileName} · ${(body.fileSize / 1024 / 1024).toFixed(1)} MB`;
+      } catch (err) {
+        showPanelError(errorBox, err, 'No se pudo subir el PDF. Inténtalo de nuevo.');
+      }
     };
-    xhr.onerror = () => say(errorBox, 'Se cortó la conexión subiendo el PDF.');
+    xhr.onerror = () => { progress.hidden = true; say(errorBox, 'Se cortó la conexión subiendo el PDF. Inténtalo de nuevo.'); };
     xhr.send(data);
   });
 
@@ -489,6 +560,7 @@ const kb = (n: number) => (n > 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB
         focus: c.querySelector<HTMLElement>('[data-pin]')!.dataset.focus!,
         fit: (c.querySelector('[data-k="fit"]') as HTMLSelectElement).value as 'cover' | 'contain',
       })),
+      removedImages,
     };
   }
 
@@ -497,17 +569,28 @@ const kb = (n: number) => (n > 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB
     say(null);
     const button = document.getElementById('save') as HTMLButtonElement;
     button.disabled = true;
-    const { error } = await actions.catalog.saveProduct(collect());
-    button.disabled = false;
+    button.textContent = 'Guardando…';
+    let error;
+    try {
+      // Sin sesión (se venció o se cerró en otro lado) nunca se dice "Guardado": se avisa y se da el enlace para entrar.
+      ({ error } = await runAction(() => actions.catalog.saveProduct(collect())));
+    } catch (err) {
+      showPanelError(errorBox, err, navigator.onLine ? 'No se pudo guardar. Inténtalo de nuevo.' : NETWORK_ERROR);
+      return;
+    } finally {
+      button.disabled = false;
+      button.textContent = 'Guardar cambios';
+    }
     if (error) {
       const msg = isInputError(error)
         ? error.issues.map((i) => i.message).filter((m, i, a) => a.indexOf(m) === i).join(' · ')
         : error.message;
-      return say(errorBox, msg || 'No se pudo guardar.');
+      return say(errorBox, msg || 'No se pudo guardar. Inténtalo de nuevo.');
     }
     dirty = false;
     say(okBox, 'Guardado.');
-    // Recarga para tomar el stock y los ids nuevos.
+    // Recarga para tomar el stock y los ids nuevos; al volver se confirma y se ofrece publicar.
+    sessionStorage.setItem(SAVED_KEY, location.pathname);
     setTimeout(() => location.reload(), 600);
   });
 </script>

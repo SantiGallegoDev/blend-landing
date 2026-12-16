@@ -2,7 +2,7 @@
 // Regla del sistema: el aviso solo provoca una consulta; el estado real sale de GET /v1/orders/{id}.
 import { expect, test } from '@playwright/test';
 import { API_ORIGIN, DELIVERY_FEE, TEAM_EMAIL } from '../setup/env';
-import { db } from '../helpers/db';
+import { db, sql } from '../helpers/db';
 import { waitForEmail } from '../helpers/log';
 import { mocks } from '../helpers/mocks';
 import { customer, lata, litro, paidOrder, publicOrder, seed, settle, startOrder } from '../helpers/shop';
@@ -25,14 +25,14 @@ test.describe('pago aprobado', () => {
 
     const events = await db.events(order.id);
     expect(events.map((e) => e.type)).toEqual(['created', 'paid']);
-    expect(events[1].message).toBe('Pago aprobado en Mercado Pago (processed / accredited)');
+    expect(events[1].message).toBe('Pago aprobado en Mercado Pago');
 
     const emails = await db.emails(order.id);
     expect(emails.map((e) => [e.kind, e.to, e.status])).toEqual([
       ['customer_paid', order.customer.email, 'sent'],
       ['team_paid', TEAM_EMAIL, 'sent'],
     ]);
-    expect(emails[0].subject).toBe(`Pedido ${order.number} confirmado`);
+    expect(emails[0].subject).toBe(`Blend: tu pedido ${order.number} está confirmado`);
     expect(emails[1].subject).toContain(`Nuevo pedido ${order.number}`);
     expect(emails[1].subject).toContain('Armenia');
     // El correo al cliente se borra de la base tras enviarlo (podía traer enlaces de descarga).
@@ -143,9 +143,11 @@ test.describe('pago rechazado, pendiente o reintentado', () => {
       expect(row.status).toBe('attention');
       expect(row.paid_at).not.toBeNull();
       const events = await db.events(first.id);
-      expect(events[events.length - 1].message).toContain('Ya no hay stock para todo el pedido');
-      // No se le confirma al cliente algo que no se puede entregar.
-      expect(await db.emails(first.id)).toHaveLength(0);
+      expect(events[events.length - 1].message).toBe('El pago llegó tarde y ya no quedan unidades suficientes de Sunset (1 litro).');
+      // No se le confirma al cliente algo que no se puede entregar: el único correo es el aviso al equipo.
+      const emails = await db.emails(first.id);
+      expect(emails.map((e) => [e.kind, e.to])).toEqual([['team_attention', TEAM_EMAIL]]);
+      expect(emails[0].subject).toContain(`Pedido ${first.number} en revisión`);
       expect(await db.stock(v.id)).toBe(0);
       expect((await db.order(second.id)).status).toBe('paid');
     } finally {
@@ -181,9 +183,50 @@ test.describe('avisos falsos o anómalos', () => {
     expect(row.status).toBe('attention');
     expect(row.paid_at).toBeNull();
     const events = await db.events(order.id);
-    expect(events[events.length - 1].message).toContain(`distinto al del pedido (${10000 + DELIVERY_FEE})`);
-    expect(await db.emails(order.id)).toHaveLength(0);
+    expect(events[events.length - 1].message).toMatch(/^Mercado Pago recibió \$\s1\.000, pero el pedido vale \$\s17\.000\.$/);
+    expect(10000 + DELIVERY_FEE).toBe(17000);
+    // Al cliente no le llega nada; al equipo, el aviso de que hay que revisarlo.
+    expect((await db.emails(order.id)).map((e) => [e.kind, e.to])).toEqual([['team_attention', TEAM_EMAIL]]);
     expect((await db.webhookEvents(order.mpOrderId))[0].error).toBe('monto distinto');
+  });
+
+  // Auditoría del 15 dic 2026 (P2): un pedido cobrado quedaba en revisión y nadie se enteraba hasta abrir el panel.
+  test('pedido en revisión: el equipo recibe el aviso por Telegram y por correo con el motivo en palabras; el cliente, nada', async ({ request }) => {
+    const chatId = `-100${Date.now()}`;
+    const [chat] = await sql<{ id: string }[]>`insert into telegram_chat (chat_id, title, type) values (${chatId}, 'Pedidos Blend (revisión)', 'supergroup') returning id`;
+    try {
+      const order = await startOrder(request, oneDetox());
+      await mocks.setMpOrder(order.mpOrderId, { status: 'processed', status_detail: 'accredited', total_amount: '1000' });
+      expect((await mocks.webhook(order.mpOrderId)).status).toBe(200);
+      expect((await db.order(order.id)).status).toBe('attention');
+      const reason = /Mercado Pago recibió \$\s1\.000, pero el pedido vale \$\s17\.000\./;
+
+      const sent = (await mocks.tgMessages()).filter((m) => m.chat_id === chatId);
+      expect(sent).toHaveLength(1);
+      expect(sent[0].text).toContain(`Pedido ${order.number} en revisión`);
+      expect(sent[0].text).toMatch(reason);
+      expect(sent[0].text).toContain('Qué hacer:');
+      expect(sent[0].text).toContain(`/admin/pedidos/${order.id}`);
+      // Como en los avisos de compra: sin correo, teléfono ni dirección en el historial del chat.
+      expect(sent[0].text).not.toContain(order.customer.email);
+      expect(sent[0].text).not.toContain('300 123');
+      expect(sent[0].text).not.toContain('Calle 10');
+      expect((await db.telegramMessages(order.id)).map((m) => m.status)).toEqual(['sent']);
+
+      const mail = await waitForEmail({ to: TEAM_EMAIL, subject: `Pedido ${order.number} en revisión` });
+      expect(mail.subject).toContain('ya cobrados');
+      expect(mail.text).toMatch(reason);
+      expect(mail.text).toContain(`/admin/pedidos/${order.id}`);
+
+      // Si Mercado Pago repite el aviso, el equipo no recibe el mismo mensaje otra vez.
+      expect((await mocks.webhook(order.mpOrderId)).status).toBe(200);
+      expect((await mocks.tgMessages()).filter((m) => m.chat_id === chatId)).toHaveLength(1);
+      expect((await db.emails(order.id)).map((e) => e.kind)).toEqual(['team_attention']);
+      // Al cliente no se le escribe solo: el equipo decide cómo resolverlo.
+      expect(await db.emailsTo(order.customer.email)).toHaveLength(0);
+    } finally {
+      await sql`delete from telegram_chat where id = ${chat.id}`;
+    }
   });
 
   test('moneda distinta a COP: requiere atención', async ({ request }) => {

@@ -7,7 +7,7 @@ import { formatDate } from '../../lib/format';
 import { requirePermission } from '../../lib/guard';
 import { getBot, getWebhookInfo, LINK_MINUTES, telegramConfigured, webhookUrl } from '../../lib/telegram';
 
-const denied = requirePermission(Astro, 'alertas');
+const denied = await requirePermission(Astro, 'alertas');
 if (denied) return denied;
 
 const configured = telegramConfigured();
@@ -15,20 +15,27 @@ const link = Astro.getActionResult(actions.alerts.linkCode);
 const tested = Astro.getActionResult(actions.alerts.test);
 const removed = Astro.getActionResult(actions.alerts.remove);
 const reconnected = Astro.getActionResult(actions.alerts.reconnect);
-const otherError = [link, tested, removed, reconnected, Astro.getActionResult(actions.alerts.setEnabled)].find((r) => r?.error)?.error?.message;
+const toggled = Astro.getActionResult(actions.alerts.setEnabled);
+const otherError = [link, tested, removed, reconnected, toggled].find((r) => r?.error)?.error?.message;
 
-// Estado del bot: se consulta en vivo para mostrar problemas del webhook.
+// Estado del bot: se consulta en vivo para mostrar si perdió la conexión con el panel.
 let bot: { username: string; name: string } | null = null;
-let hook: { ok: boolean; error?: string; pending: number } | null = null;
+let hook: { ok: boolean; error?: string; detail?: string; pending: number } | null = null;
 let botError: string | null = null;
 if (configured) {
   try {
     bot = await getBot();
     const info = await getWebhookInfo();
     const recentError = info.last_error_date && Date.now() / 1000 - info.last_error_date < 3600 ? info.last_error_message : undefined;
-    hook = { ok: info.url === webhookUrl() && !recentError, error: info.url !== webhookUrl() ? 'El webhook no está registrado en esta API.' : recentError, pending: info.pending_update_count };
+    // error: en palabras. detail: lo que dijo Telegram, por si hay que pasárselo a quien da soporte.
+    hook = {
+      ok: info.url === webhookUrl() && !recentError,
+      error: info.url !== webhookUrl() ? 'El bot no está conectado con el panel.' : recentError ? 'Telegram no pudo entregarle mensajes al panel hace poco.' : undefined,
+      detail: info.url === webhookUrl() ? recentError : undefined,
+      pending: info.pending_update_count,
+    };
   } catch (err) {
-    botError = err instanceof Error ? err.message : 'No se pudo hablar con Telegram.';
+    botError = err instanceof Error ? err.message : 'sin detalle';
   }
 }
 
@@ -58,26 +65,33 @@ const sendLabel: Record<string, [string, string]> = {
 ---
 <AdminLayout title="Alertas">
   <h1>Alertas por Telegram</h1>
-  <p class="muted">Cada compra pagada llega como mensaje a los chats de esta lista. Puede ser un grupo del equipo, una persona o un canal.</p>
+  <p class="muted">Cada compra pagada, y cada pedido que necesite revisión, llega como mensaje a los chats de esta lista. Puede ser un grupo del equipo, una persona o un canal.</p>
 
   {otherError && <p class="alert alert-bad" role="alert">{otherError}</p>}
-  {tested?.data && <p class="alert alert-ok">Mensaje de prueba enviado a {tested.data.title}.</p>}
-  {removed?.data && <p class="alert alert-ok">{removed.data.title} ya no recibe alertas.</p>}
-  {reconnected && !reconnected.error && <p class="alert alert-ok">Webhook registrado de nuevo.</p>}
+  {tested?.data && <p class="alert alert-ok" role="status">Mensaje de prueba enviado a {tested.data.title}.</p>}
+  {removed?.data && <p class="alert alert-ok" role="status">{removed.data.title} ya no recibe alertas.</p>}
+  {toggled?.data && <p class="alert alert-ok" role="status">{toggled.data.message}</p>}
+  {reconnected && !reconnected.error && <p class="alert alert-ok" role="status">Bot reconectado: ya vuelve a recibir mensajes.</p>}
 
   <section class="card stack">
     <h2>Bot</h2>
     {!configured ? (
       <div class="stack">
-        <p class="alert alert-warn">Las alertas están apagadas: falta el token del bot.</p>
-        <ol class="steps small">
-          <li>En Telegram, abre <a href="https://t.me/BotFather" target="_blank" rel="noopener">@BotFather</a>, escribe <code>/newbot</code> y sigue los pasos.</li>
-          <li>Copia el token que te entrega y guárdalo en Railway como <code>TELEGRAM_BOT_TOKEN</code> en el servicio backend.</li>
-          <li>Cuando el servicio se reinicie, vuelve a esta página para agregar los chats.</li>
-        </ol>
+        <p class="alert alert-warn">Las alertas están apagadas: falta conectar el bot de Telegram. Es un paso técnico que se hace una sola vez; pídeselo a quien administra el sitio.</p>
+        <details class="more-info">
+          <summary>Ver los pasos técnicos</summary>
+          <ol class="steps small">
+            <li>En Telegram, abre <a href="https://t.me/BotFather" target="_blank" rel="noopener">@BotFather</a>, escribe <code>/newbot</code> y sigue los pasos.</li>
+            <li>Copia la clave (token) que te entrega y guárdala en el servidor del panel como <code>TELEGRAM_BOT_TOKEN</code>.</li>
+            <li>Cuando el servidor se reinicie, vuelve a esta página para agregar los chats.</li>
+          </ol>
+        </details>
       </div>
     ) : botError ? (
-      <p class="alert alert-bad">Telegram no aceptó el token: {botError}</p>
+      <div class="stack">
+        <p class="alert alert-bad">No se pudo hablar con Telegram. Inténtalo de nuevo en unos minutos; si sigue igual, avísale a quien administra el sitio.</p>
+        <details class="more-info"><summary>Detalle técnico</summary><p class="small mono wrap-any">{botError}</p></details>
+      </div>
     ) : (
       <div class="row">
         <span>
@@ -87,10 +101,11 @@ const sendLabel: Record<string, [string, string]> = {
         {hook?.ok ? <span class="badge badge-ok">Conectado</span> : <span class="badge badge-bad">Sin conexión</span>}
         {hook && !hook.ok && (
           <>
-            <span class="small muted">{hook.error}</span>
+            <span class="small muted">{hook.error} Toca “Reconectar”.</span>
             <form method="post" action={actions.alerts.reconnect}>
               <button class="btn btn-sm">Reconectar</button>
             </form>
+            {hook.detail && <details class="more-info"><summary>Detalle técnico</summary><p class="small mono wrap-any">{hook.detail}</p></details>}
           </>
         )}
       </div>
@@ -131,21 +146,23 @@ const sendLabel: Record<string, [string, string]> = {
       <p class="muted small">Todavía no hay chats. {configured ? 'Genera un código para agregar el primero.' : ''}</p>
     ) : (
       <div class="table-wrap">
-        <table>
+        <table class="cards">
           <thead><tr><th>Chat</th><th>Estado</th><th>Último aviso</th><th></th></tr></thead>
           <tbody>
             {chats.map((c) => (
               <tr>
-                <td>
+                <td class="cell-main">
                   <div>{c.title}</div>
                   <div class="small muted">{typeLabel[c.type] ?? c.type} · agregado {formatDate(c.createdAt)}</div>
                 </td>
-                <td>
-                  {c.enabled ? <span class="badge badge-ok">Activo</span> : <span class="badge">Pausado</span>}
-                  {c.lastError && <div class="small err">{c.lastError}</div>}
+                <td data-label="Estado">
+                  <div>
+                    {c.enabled ? <span class="badge badge-ok">Activo</span> : <span class="badge">Pausado</span>}
+                    {c.lastError && <div class="small err wrap-any">{c.lastError}</div>}
+                  </div>
                 </td>
-                <td class="small">{formatDate(c.lastSentAt)}</td>
-                <td class="end">
+                <td data-label="Último aviso" class="small">{formatDate(c.lastSentAt)}</td>
+                <td class="end cell-actions">
                   <div class="row actions">
                     {configured && c.enabled && (
                       <form method="post" action={actions.alerts.test}>
@@ -177,20 +194,22 @@ const sendLabel: Record<string, [string, string]> = {
     <section class="card stack">
       <h2>Últimos avisos</h2>
       <div class="table-wrap">
-        <table>
+        <table class="cards">
           <thead><tr><th>Fecha</th><th>Chat</th><th>Estado</th><th></th></tr></thead>
           <tbody>
             {recent.map((m) => {
               const [label, badge] = sendLabel[m.status] ?? [m.status, ''];
               return (
                 <tr>
-                  <td class="small">{formatDate(m.sentAt ?? m.createdAt)}</td>
-                  <td>{m.chat}</td>
-                  <td>
-                    <span class:list={['badge', badge]}>{label}</span>
-                    {m.error && m.status !== 'sent' && <div class="small err">{m.error}</div>}
+                  <td data-label="Fecha" class="small">{formatDate(m.sentAt ?? m.createdAt)}</td>
+                  <td data-label="Chat">{m.chat}</td>
+                  <td data-label="Estado">
+                    <div>
+                      <span class:list={['badge', badge]}>{label}</span>
+                      {m.error && m.status !== 'sent' && <div class="small err wrap-any">{m.error}</div>}
+                    </div>
                   </td>
-                  <td class="end">{m.orderId && <a href={`/admin/pedidos/${m.orderId}`} class="small">Ver pedido</a>}</td>
+                  <td class="end cell-actions">{m.orderId && <a href={`/admin/pedidos/${m.orderId}`} class="small order-link">Ver pedido</a>}</td>
                 </tr>
               );
             })}
@@ -213,6 +232,8 @@ const sendLabel: Record<string, [string, string]> = {
   .steps { display: grid; gap: 6px; padding-left: 20px; margin: 0; }
   .code-box {
     justify-self: start;
+    max-width: 100%;
+    overflow-wrap: anywhere;
     padding: 10px 18px;
     border-radius: 10px;
     background: var(--cream);
@@ -224,4 +245,11 @@ const sendLabel: Record<string, [string, string]> = {
   .end { text-align: right; }
   .actions { justify-content: flex-end; gap: 6px; }
   .err { color: var(--bad); margin-top: 4px; }
+  @media (max-width: 760px) {
+    .actions { justify-content: stretch; }
+    .actions form { flex: 1; }
+    .actions .btn { width: 100%; }
+    .code-box { font-size: 18px; letter-spacing: .12em; }
+    .order-link { display: inline-flex; align-items: center; min-height: 44px; }
+  }
 </style>

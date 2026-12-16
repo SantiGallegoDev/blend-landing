@@ -50,6 +50,14 @@ async function registerFailure(email: string) {
   }
 }
 
+// Lo que se le dice a quien intenta entrar mientras dura el bloqueo. Se muestra igual para cualquier correo
+// que haya acumulado fallos, exista o no la cuenta: no revela si el correo está registrado.
+export function lockMessage(until: Date, now = Date.now()): string {
+  const minutes = Math.max(1, Math.ceil((until.getTime() - now) / 60_000));
+  const wait = minutes < 60 ? `${minutes} ${minutes === 1 ? 'minuto' : 'minutos'}` : `${Math.ceil(minutes / 60)} ${Math.ceil(minutes / 60) === 1 ? 'hora' : 'horas'}`;
+  return `Demasiados intentos. Espera ${wait} e inténtalo de nuevo.`;
+}
+
 // Cambios de seguridad de la cuenta que quedan en el registro de auditoría.
 const AUDITED_PATHS: Record<string, string> = {
   '/change-password': 'auth.password_change',
@@ -195,7 +203,7 @@ export const auth = betterAuth({
     before: createAuthMiddleware(async (ctx) => {
       // El 2FA es obligatorio: no se puede apagar desde el panel.
       if (ctx.path === '/two-factor/disable') {
-        throw new APIError('FORBIDDEN', { message: 'La verificación en dos pasos es obligatoria.' });
+        throw new APIError('FORBIDDEN', { message: 'La verificación en dos pasos es obligatoria.', code: 'BLEND_TWO_FACTOR_REQUIRED' });
       }
       // El cierre de sesión se registra antes de cerrarla: después ya no se sabe de quién era.
       if (ctx.path === '/sign-out') {
@@ -207,8 +215,9 @@ export const auth = betterAuth({
       const email = String(ctx.body?.email ?? '').trim().toLowerCase();
       const guard = await db.query.loginGuard.findFirst({ where: eq(schema.loginGuard.email, email) });
       if (guard?.lockedUntil && guard.lockedUntil > new Date()) {
-        // Mismo mensaje que una contraseña errada: no revela si la cuenta existe o está bloqueada.
-        throw new APIError('UNAUTHORIZED', { message: 'Correo o contraseña incorrectos.' });
+        // Se avisa del bloqueo (con la contraseña correcta tampoco entra, y sin aviso parece que la olvidó).
+        // El bloqueo cuenta fallos por el correo escrito, exista o no: el aviso no revela si hay una cuenta.
+        throw new APIError('TOO_MANY_REQUESTS', { message: lockMessage(guard.lockedUntil), code: 'BLEND_ACCOUNT_LOCKED' });
       }
     }),
     after: createAuthMiddleware(async (ctx) => {
@@ -235,7 +244,7 @@ export const auth = betterAuth({
       create: {
         before: async (session) => {
           const u = await db.query.user.findFirst({ where: eq(schema.user.id, session.userId) });
-          if (!u || u.disabled) throw new APIError('FORBIDDEN', { message: 'Cuenta desactivada.' });
+          if (!u || u.disabled) throw new APIError('FORBIDDEN', { message: 'Esta cuenta está desactivada. Pídele a quien tiene la cuenta principal que la reactive.', code: 'BLEND_ACCOUNT_DISABLED' });
         },
       },
     },

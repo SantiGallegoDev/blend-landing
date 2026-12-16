@@ -63,7 +63,7 @@ test('la tabla muestra lo disponible de cada variante y lo apartado por pagos en
   await page.reload();
   await expect(available(page, 'Detox', v.name)).toHaveText(String(before - 3));
   await expect(reservedCell(page, 'Detox', v.name)).toHaveText(String(reservedBefore + 3));
-  await expect(history(page).first()).toContainText('Reserva de checkout');
+  await expect(history(page).first()).toContainText('Apartado por un pedido');
   await expect(history(page).first().locator('td').nth(3)).toHaveText('-3');
   await expect(history(page).first().locator('td').nth(5)).toHaveText('Pedido');
 
@@ -101,11 +101,12 @@ test('una entrada suma unidades y queda en el historial con quién la hizo, la n
   await page.goto('/admin/inventario');
   await move(page, 'Detox', '1 litro', 'restock', 12, 'Llegó el pedido del proveedor');
 
-  await expect(page.locator('.alert-ok')).toHaveText(`Stock actualizado: quedan ${before + 12} disponibles.`);
+  // El aviso dice qué producto cambió y cuánto había (antes solo "quedan N").
+  await expect(page.locator('.alert-ok')).toHaveText(`Inventario actualizado. Detox (1 litro): había ${before}, ahora hay ${before + 12} disponibles.`);
   await expect(available(page, 'Detox', '1 litro')).toHaveText(String(before + 12));
   const last = history(page).first().locator('td');
   await expect(last.nth(1)).toHaveText('Detox · 1 litro');
-  await expect(last.nth(2)).toHaveText('Reposición');
+  await expect(last.nth(2)).toHaveText('Entrada');
   await expect(last.nth(3)).toHaveText('+12');
   await expect(last.nth(4)).toHaveText(String(before + 12));
   await expect(last.nth(5)).toHaveText(`${OWNER.name} · Llegó el pedido del proveedor`);
@@ -122,8 +123,8 @@ test('una merma resta unidades, pero nunca más de las disponibles (lo apartado 
   await db.setStock(v.id, 10);
   await page.goto('/admin/inventario');
   await move(page, 'Pink Cloud', v.name, 'shrink', 3, 'Latas golpeadas');
-  await expect(page.locator('.alert-ok')).toHaveText('Stock actualizado: quedan 7 disponibles.');
-  await expect(history(page).first()).toContainText('Merma');
+  await expect(page.locator('.alert-ok')).toHaveText(`Inventario actualizado. Pink Cloud (${v.name}): había 10, ahora hay 7 disponibles.`);
+  await expect(history(page).first()).toContainText('Daño o salida');
   await expect(history(page).first().locator('td').nth(3)).toHaveText('-3');
   expect((await db.movements(v.id)).at(-1)).toEqual({ delta: -3, stock_after: 7, reason: 'shrink', note: 'Latas golpeadas' });
 
@@ -133,7 +134,7 @@ test('una merma resta unidades, pero nunca más de las disponibles (lo apartado 
   await page.goto('/admin/inventario');
   await expect(available(page, 'Pink Cloud', v.name)).toHaveText('2');
   await move(page, 'Pink Cloud', v.name, 'shrink', 3);
-  await expect(page.locator('.alert-bad')).toHaveText('Solo hay 2 disponibles.');
+  await expect(page.locator('.alert-bad')).toHaveText(`Solo hay 2 disponibles de Pink Cloud (${v.name}): no se pueden restar 3.`);
   await expect(available(page, 'Pink Cloud', v.name)).toHaveText('2');
   expect(await db.stock(v.id)).toBe(2);
   expect(await db.movements(v.id)).toHaveLength(movements);
@@ -143,10 +144,12 @@ test('el conteo físico deja la cantidad exacta y la tienda lo ve: en cero el pr
   const v = lata('sunset');
   const before = await db.stock(v.id);
   await page.goto('/admin/inventario');
+  // Las tres opciones dicen qué hacen (P30).
+  await expect(row(page, 'Sunset', v.name).getByLabel('Tipo de movimiento').locator('option')).toHaveText(['Llegaron unidades (sumar)', 'Se dañaron o salieron (restar)', 'Las conté: hay en total…']);
   await move(page, 'Sunset', v.name, 'set', 4, 'Conteo de fin de mes');
-  await expect(page.locator('.alert-ok')).toHaveText('Stock actualizado: quedan 4 disponibles.');
+  await expect(page.locator('.alert-ok')).toHaveText(`Inventario actualizado. Sunset (${v.name}): había ${before}, ahora hay 4 disponibles.`);
   const last = history(page).first().locator('td');
-  await expect(last.nth(2)).toHaveText('Ajuste');
+  await expect(last.nth(2)).toHaveText('Conteo');
   await expect(last.nth(3)).toHaveText(String(4 - before));
   await expect(last.nth(4)).toHaveText('4');
   expect(await publicStock(request, v.id)).toBe(4);
@@ -154,11 +157,22 @@ test('el conteo físico deja la cantidad exacta y la tienda lo ve: en cero el pr
   // Contar lo mismo que ya hay no crea un movimiento.
   const movements = (await db.movements(v.id)).length;
   await move(page, 'Sunset', v.name, 'set', 4);
-  await expect(page.locator('.alert-ok')).toHaveText('Stock actualizado: quedan 4 disponibles.');
+  await expect(page.locator('.alert-ok')).toHaveText(`Sunset (${v.name}) ya tenía 4: no se cambió nada.`);
   expect(await db.movements(v.id)).toHaveLength(movements);
 
+  // Dejarlo en cero lo saca de la venta: antes de aplicar se pregunta (P30). Si se dice que no, no cambia nada.
+  const asked: string[] = [];
+  page.once('dialog', (d) => {
+    asked.push(d.message());
+    void d.dismiss();
+  });
   await move(page, 'Sunset', v.name, 'set', 0);
-  await expect(page.locator('.alert-ok')).toHaveText('Stock actualizado: quedan 0 disponibles.');
+  await expect.poll(() => asked.length).toBe(1);
+  expect(asked[0]).toBe(`Sunset (${v.name}) va a quedar en 0 y saldrá como agotado en la web. ¿Aplicar el cambio?`);
+  expect(await db.stock(v.id)).toBe(4);
+  page.once('dialog', (d) => void d.accept());
+  await move(page, 'Sunset', v.name, 'set', 0);
+  await expect(page.locator('.alert-ok')).toHaveText(`Inventario actualizado. Sunset (${v.name}): había 4, ahora hay 0 disponibles.`);
   await expect(available(page, 'Sunset', v.name)).toHaveClass(/badge-bad/);
   expect(await publicStock(request, v.id)).toBe(0);
   const res = await postCheckout(request, { consent: true, customer: customer('agotado'), delivery: { city: 'Armenia', address: 'Calle 1 # 2-3' }, items: [{ variantId: v.id, qty: 1 }] });
@@ -167,7 +181,17 @@ test('el conteo físico deja la cantidad exacta y la tienda lo ve: en cero el pr
 
   // Vuelve a haber: se puede comprar otra vez.
   await move(page, 'Sunset', v.name, 'restock', 6);
-  await expect(page.locator('.alert-ok')).toHaveText('Stock actualizado: quedan 6 disponibles.');
+  await expect(page.locator('.alert-ok')).toHaveText(`Inventario actualizado. Sunset (${v.name}): había 0, ahora hay 6 disponibles.`);
+
+  // Un cambio muy grande (un cero de más) también se confirma.
+  page.once('dialog', (d) => {
+    asked.push(d.message());
+    void d.dismiss();
+  });
+  await move(page, 'Sunset', v.name, 'restock', 600);
+  await expect.poll(() => asked.length).toBe(2);
+  expect(asked[1]).toBe(`Sunset (${v.name}) va a pasar de 6 a 606 unidades (+600). ¿Es correcto?`);
+  expect(await db.stock(v.id)).toBe(6);
   expect(await publicStock(request, v.id)).toBe(6);
   await startOrder(request, { items: [{ variantId: v.id, qty: 6 }] });
   expect(await db.stock(v.id)).toBe(0);
@@ -186,7 +210,7 @@ test('cantidades inválidas, e-books y variantes que no existen se rechazan sin 
   expect(await adjust({ quantity: 'muchas' })).toMatchObject({ status: 400 });
   expect(await adjust({ quantity: 1_000_001 })).toMatchObject({ status: 400 });
   expect(await adjust({ mode: 'regalar' })).toMatchObject({ status: 400 });
-  expect(await adjust({ mode: 'shrink', quantity: before + 1 })).toEqual({ status: 400, code: 'BAD_REQUEST', message: `Solo hay ${before} disponibles.` });
+  expect(await adjust({ mode: 'shrink', quantity: before + 1 })).toEqual({ status: 400, code: 'BAD_REQUEST', message: `Solo hay ${before} disponibles de Detox (${v.name}): no se pueden restar ${before + 1}.` });
   expect(await adjust({ variantId: seed().ebook.variantId })).toEqual({ status: 404, code: 'NOT_FOUND', message: 'Esa variante no lleva inventario.' });
   expect(await adjust({ variantId: '00000000-0000-4000-8000-000000000000' })).toEqual({ status: 404, code: 'NOT_FOUND', message: 'Esa variante no lleva inventario.' });
   expect(await adjust({ variantId: 'abc' })).toMatchObject({ status: 400 });

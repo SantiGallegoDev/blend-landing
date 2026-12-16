@@ -41,11 +41,11 @@ export async function moveStock(
 }
 
 export const reasonLabel: Record<MovementReason, string> = {
-  restock: 'Reposición',
-  adjust: 'Ajuste',
-  shrink: 'Merma',
-  reserve: 'Reserva de checkout',
-  release: 'Liberación de reserva',
+  restock: 'Entrada',
+  adjust: 'Conteo',
+  shrink: 'Daño o salida',
+  reserve: 'Apartado por un pedido',
+  release: 'Vuelve lo apartado',
   sale: 'Venta confirmada',
   return: 'Devolución',
 };

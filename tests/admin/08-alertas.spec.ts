@@ -96,9 +96,9 @@ test('muestra el bot conectado; si el webhook apunta a otra parte lo avisa y "Re
   await request.post(`${MOCKS_ORIGIN}/tg/bot${TELEGRAM_BOT_TOKEN}/setWebhook`, { data: { url: 'https://otro-servidor.test/hook' } });
   await page.reload();
   await expect(card(page, 'Bot').locator('.badge')).toHaveText('Sin conexión');
-  await expect(card(page, 'Bot')).toContainText('El webhook no está registrado en esta API.');
+  await expect(card(page, 'Bot')).toContainText('El bot no está conectado con el panel. Toca “Reconectar”.');
   await card(page, 'Bot').getByRole('button', { name: 'Reconectar' }).click();
-  await expect(page.locator('.alert-ok')).toHaveText('Webhook registrado de nuevo.');
+  await expect(page.locator('.alert-ok')).toHaveText('Bot reconectado: ya vuelve a recibir mensajes.');
   await expect(card(page, 'Bot').locator('.badge')).toHaveText('Conectado');
   expect((await mocks.state()).tgWebhook).toEqual({ url: WEBHOOK, secret_token: SECRET });
 });
@@ -207,13 +207,13 @@ test('"Probar" manda un mensaje al chat; si Telegram lo rechaza se ve el motivo 
   await expect(chatRow(page, chat.title).locator('td').nth(2)).toHaveText('—');
   await chatRow(page, chat.title).getByRole('button', { name: 'Probar' }).click();
   await expect(page.locator('.alert-ok')).toHaveText(`Mensaje de prueba enviado a ${chat.title}.`);
-  expect((await repliesTo(chat.chatId)).at(-1)).toBe(`🔔 Prueba de alertas de <b>Blend</b>, enviada por ${OWNER.name}. Aquí van a llegar las compras nuevas.`);
+  expect((await repliesTo(chat.chatId)).at(-1)).toBe(`🔔 Prueba de alertas de <b>Blend</b>, enviada por ${OWNER.name}. Aquí van a llegar las compras nuevas y los pedidos que necesiten revisión.`);
   await expect(chatRow(page, chat.title).locator('td').nth(2)).not.toHaveText('—');
   expect(await auditSince(mark, 'telegram.test')).toMatchObject([{ entity_id: chat.id, user_id: (await ownerRow()).id }]);
 
   await mocks.failTelegram(chat.chatId, 400);
   await chatRow(page, chat.title).getByRole('button', { name: 'Probar' }).click();
-  await expect(page.locator('.alert-bad')).toHaveText('Telegram no aceptó el mensaje: Bad Request: simulated');
+  await expect(page.locator('.alert-bad')).toHaveText('Telegram no aceptó el mensaje. Detalle técnico: Bad Request: simulated');
   await expect(chatRow(page, chat.title)).toContainText('Bad Request: simulated');
   await expect(chatRow(page, chat.title).locator('.badge')).toHaveText('Activo');
 

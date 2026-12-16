@@ -30,9 +30,12 @@ async function fromDb() {
   const [today] = await sql<{ total: number; n: number }[]>`select coalesce(sum(total), 0)::int as total, count(*)::int as n from "order" where status = 'paid' and ${PAID_DAY} = ${TODAY}`;
   const [week] = await sql<{ total: number; n: number }[]>`select coalesce(sum(total), 0)::int as total, count(*)::int as n from "order" where status = 'paid' and ${PAID_DAY} >= ${TODAY} - 6`;
   const [ship] = await sql<{ n: number }[]>`select count(*)::int as n from "order" where status = 'paid' and fulfillment in ('pending', 'preparing', 'dispatched')`;
-  const [menu] = await sql<{ n: number }[]>`select count(*)::int as n from "order" where status = 'paid' and fulfillment in ('pending', 'preparing')`;
-  const [attention] = await sql<{ n: number }[]>`select count(*)::int as n from "order" where status = 'attention'`;
-  return { today, week, toShip: ship.n, menu: menu.n, attention: attention.n };
+  // El menú cuenta lo mismo que el inicio y la pestaña (auditoría del 15 dic 2026, P7: antes el menú no
+  // contaba los pedidos "En camino" y mostraba un número distinto).
+  const menu = ship;
+  const [attention] = await sql<{ n: number; charged: number }[]>`
+    select count(*)::int as n, coalesce(sum(total) filter (where paid_at is not null or mp_status = 'processed'), 0)::int as charged from "order" where status = 'attention'`;
+  return { today, week, toShip: ship.n, menu: menu.n, attention: attention.n, charged: attention.charged };
 }
 
 async function onScreen(page: Page) {
@@ -123,12 +126,25 @@ test('por despachar: cuenta los pagados que faltan por entregar y baja al entreg
   expect(now.hello).toBe(now.toShip === 1 ? 'Tienes 1 pedido por despachar.' : `Tienes ${now.toShip} pedidos por despachar.`);
   await expect(page.locator('aside.sidebar .nav-count')).toHaveAttribute('aria-label', `${now.menu} por despachar`);
 
+  // El mismo número en el inicio, en el menú, en la barra del celular y en la pestaña de Pedidos.
+  const everywhere = async (expected: number, when: string) => {
+    const seen = await onScreen(page);
+    expect({ inicio: seen.toShip, menu: seen.menu }, when).toEqual({ inicio: expected, menu: expected });
+    await page.goto('/admin/pedidos');
+    const tab = page.getByRole('navigation', { name: 'Vistas' }).getByRole('link', { name: /^Por despachar/ }).locator('.count');
+    if (expected === 0) await expect(tab, when).toHaveCount(0);
+    else await expect(tab, when).toHaveText(String(expected));
+    await expect(page.locator('tr.link-row'), when).toHaveCount(Math.min(expected, 50));
+  };
+  await everywhere(before.toShip + 1, 'recién pagado');
+
   const api = await ownerApi();
-  // En camino: sigue esperando entrega en el resumen, pero ya no hay que alistarlo (sale del contador del menú).
+  // En camino: todavía no se ha entregado, así que sigue contando en todas partes.
   expect((await callAction(api, 'orders.setFulfillment', { orderId: order.id, fulfillment: 'dispatched' })).ok()).toBe(true);
+  await everywhere(before.toShip + 1, 'en camino');
   now = await onScreen(page);
   expect(now.toShip).toBe(before.toShip + 1);
-  expect(now.menu).toBe(before.menu);
+  expect(now.menu).toBe(before.menu + 1);
 
   expect((await callAction(api, 'orders.setFulfillment', { orderId: order.id, fulfillment: 'delivered' })).ok()).toBe(true);
   await api.dispose();
@@ -162,7 +178,8 @@ test('la lista "Por despachar" muestra primero los pagados hace más tiempo', as
 });
 
 test('pedidos que requieren atención: aviso con la cuenta y enlace a la vista', async ({ page, request }) => {
-  const before = (await fromDb()).attention;
+  const { attention: before, charged: chargedBefore } = await fromDb();
+  const salesBefore = (await fromDb()).today;
   await page.goto('/admin');
   if (before === 0) await expect(page.locator('a.attention')).toHaveCount(0);
   else await expect(page.locator('a.attention')).toContainText(before === 1 ? '1 pedido necesita tu revisión.' : `${before} pedidos necesitan tu revisión.`);
@@ -176,6 +193,10 @@ test('pedidos que requieren atención: aviso con la cuenta y enlace a la vista',
     await page.goto('/admin');
     const banner = page.locator('a.attention');
     await expect(banner).toContainText(before + 1 === 1 ? '1 pedido necesita tu revisión.' : `${before + 1} pedidos necesitan tu revisión.`);
+    // Dice cuánta plata hay cobrada en esos pedidos, sin sumarla a las ventas (P2).
+    await expect(banner).toContainText(`Ya se cobraron ${formatCOP(chargedBefore + EBOOK_PRICE)} que todavía no cuentan en las ventas.`);
+    expect((await fromDb()).today).toEqual(salesBefore);
+    await expect(kpi(page, 'Ventas de hoy').locator('.kpi-value')).toHaveText(formatCOP(salesBefore.total));
     await banner.click();
     await expect(page).toHaveURL(/\/admin\/pedidos\?vista=atencion$/);
     await expect(page.getByRole('link', { name: order.number, exact: true })).toBeVisible();
@@ -250,7 +271,7 @@ test('pedidos recientes, accesos rápidos y estado de seguridad', async ({ page,
 
   const security = page.locator('article.security');
   await expect(security).toContainText('Verificación en dos pasos activa');
-  await expect(security.getByRole('link', { name: 'Agrega una passkey' })).toHaveAttribute('href', '/admin/cuenta');
+  await expect(security.getByRole('link', { name: 'Activa la entrada con huella o rostro' })).toHaveAttribute('href', '/admin/cuenta');
 
   await first.getByRole('link').click();
   await expect(page).toHaveURL(new RegExp(`/admin/pedidos/${order.id}$`));

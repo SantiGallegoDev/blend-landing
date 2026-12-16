@@ -3,16 +3,16 @@ import { asc, eq } from 'drizzle-orm';
 import Icon from '../../../../components/Icon.astro';
 import AdminLayout from '../../../../layouts/AdminLayout.astro';
 import { db, schema } from '../../../../db';
-import { requirePermission } from '../../../../lib/guard';
+import { notFoundPage, requirePermission } from '../../../../lib/guard';
 import { formatCOP } from '../../../../lib/format';
 import { adminMediaUrl } from '../../../../lib/media';
 import { isUuid } from '../../../../lib/params';
 
-const denied = requirePermission(Astro, 'productos');
+const denied = await requirePermission(Astro, 'productos');
 if (denied) return denied;
 
 const b = isUuid(Astro.params.id) ? await db.query.bundle.findFirst({ where: eq(schema.bundle.id, Astro.params.id) }) : undefined;
-if (!b) return new Response('No encontrado', { status: 404 });
+if (!b) return await notFoundPage(Astro);
 const chosen = new Map(
   (await db.select().from(schema.bundleVariant).where(eq(schema.bundleVariant.bundleId, b.id))).map((r) => [r.variantId, r.unitPrice]),
 );
@@ -48,15 +48,18 @@ const options = await db
         <h2>General</h2>
         <div class="two">
           <label class="field"><span>Nombre</span><input name="name" value={b.name} maxlength="80" required /></label>
-          <label class="field"><span>Slug (URL)</span><input name="slug" value={b.slug} maxlength="60" required /></label>
+          <div class="stack-sm">
+            <label class="field"><span>Dirección en la web</span><input name="slug" value={b.slug} maxlength="60" autocapitalize="none" spellcheck="false" required /></label>
+            <p class="help">Es el final del enlace del combo. En minúsculas, con guiones en vez de espacios. Si ya se está vendiendo, mejor no la cambies.</p>
+          </div>
         </div>
         <label class="field">
           <span>Descripción corta (se ve en la web)</span>
           <textarea name="description" rows="2" maxlength="500" placeholder="Ej. Arma tu caja con tus cafés favoritos.">{b.description}</textarea>
         </label>
         <div class="two">
-          <label class="field"><span>Unidades por caja</span><input type="number" name="size" value={b.size} min="2" max="48" /></label>
-          <label class="field"><span>Orden en la página de combos</span><input type="number" name="sortOrder" value={b.sortOrder} min="0" /></label>
+          <label class="field"><span>Unidades por caja</span><input type="number" inputmode="numeric" name="size" value={b.size} min="2" max="48" /></label>
+          <label class="field"><span>Orden en la página de combos</span><input type="number" inputmode="numeric" name="sortOrder" value={b.sortOrder} min="0" /></label>
         </div>
       </section>
 
@@ -80,7 +83,7 @@ const options = await db
         </div>
         <label class="field fixed-only">
           <span>Precio de la caja (COP)</span>
-          <input type="number" name="price" value={b.pricing === 'fixed' ? b.price : ''} min="1" step="100" />
+          <input type="number" inputmode="numeric" name="price" value={b.pricing === 'fixed' ? b.price : ''} min="1" step="100" />
         </label>
       </section>
 
@@ -104,6 +107,7 @@ const options = await db
                 <span class="small muted">En combo</span>
                 <input
                   type="number"
+                  inputmode="numeric"
                   data-unit-price
                   value={chosen.get(o.id) ?? o.price}
                   min="1"
@@ -148,25 +152,37 @@ const options = await db
           <label class="btn btn-sm"><Icon name="plus" size={16} />{b.imageKey ? 'Cambiar foto' : 'Subir foto'}<input type="file" id="upload" accept="image/jpeg,image/png,image/webp,image/avif" hidden /></label>
           {b.imageKey && <button type="button" class="btn btn-sm btn-danger" id="remove-photo">Quitar</button>}
         </div>
-        <p class="small muted" id="photo-status" hidden></p>
+        <p class="small muted">Toca la foto para marcar el punto que nunca se recorta. Subirla o quitarla se aplica de una vez.</p>
+        <p class="small muted" id="photo-status" role="status" hidden></p>
       </section>
 
       <div class="savebar">
         <p class="alert alert-bad small" id="error" role="alert" hidden></p>
         <p class="alert alert-ok small" id="ok" role="status" hidden></p>
-        <button class="btn btn-solid" type="submit">Guardar combo</button>
-        <p class="small muted">Para que la web lo muestre, después usa “Publicar cambios”.</p>
+        <div class="publish-now" id="after-save" hidden>
+          <p><strong>La web todavía muestra la versión anterior.</strong> <span class="wide-only">Cuando termines de hacer cambios, publícalos para que tus clientes los vean.</span></p>
+          <button type="submit" form="publish-form" class="btn btn-solid btn-lg">Publicar ahora</button>
+        </div>
+        <button class="btn btn-solid" type="submit" id="save">Guardar combo</button>
+        <p class="small muted savehint">Para que la web lo muestre, después usa “Publicar cambios”.</p>
       </div>
     </aside>
+  </form>
+  <!-- Fuera del editor (un formulario no puede ir dentro de otro): lo usa el botón "Publicar ahora". -->
+  <form id="publish-form" method="post" action="/admin/publicar" hidden>
+    <input type="hidden" name="back" value={Astro.url.pathname} />
   </form>
 </AdminLayout>
 
 <style>
   .badges { margin-top: 8px; gap: 8px; }
   .layout { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr); align-items: start; }
-  @media (min-width: 1000px) { .layout { grid-template-columns: minmax(0, 1fr) 320px; } }
+  @media (min-width: 1024px) { .layout { grid-template-columns: minmax(0, 1fr) 320px; } }
   .col { display: grid; gap: 20px; min-width: 0; }
-  .side { position: sticky; top: 24px; }
+  @media (min-width: 1024px) { .side { position: sticky; top: 24px; } }
+  /* En celular la columna lateral se deshace y "Guardar combo" queda fijo abajo. */
+  @media (max-width: 1023px) { .side { display: contents; } }
+  .stack-sm { display: grid; gap: 8px; align-content: start; }
   .two { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
 
   .modes { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
@@ -185,7 +201,8 @@ const options = await db
     border-color: rgba(42, 37, 32, .45);
     box-shadow: 0 0 0 4px rgba(197, 209, 176, .45), var(--shadow-sm);
   }
-  .mode input { margin-top: 3px; }
+  /* flex: none para que el círculo no se encoja cuando el texto de al lado es largo. */
+  .mode input { margin-top: 3px; flex: none; }
   .mode-body { display: grid; gap: 4px; }
 
   .flavors { list-style: none; margin: 0; padding: 0; display: grid; }
@@ -196,6 +213,10 @@ const options = await db
   .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--latte); box-shadow: 0 0 0 3px #fff; flex: none; }
   .unit { display: grid; gap: 4px; justify-items: end; }
   .unit input { width: 130px; text-align: right; }
+  @media (max-width: 520px) {
+    .flavor { flex-wrap: wrap; gap: 8px 16px; }
+    .unit { grid-auto-flow: column; align-items: center; justify-content: space-between; width: 100%; padding-left: 36px; }
+  }
   .flavor:not(:has(input[name='variantIds']:checked)) .unit { opacity: .35; }
 
   .summary { background: radial-gradient(120% 90% at 100% 0%, rgba(220, 73, 129, .12), transparent 60%), var(--glass-strong); }
@@ -206,7 +227,6 @@ const options = await db
   .pick-photo img { display: block; width: 100%; height: auto; }
   .pin { position: absolute; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%; border: 2px solid #fff; background: rgba(42, 37, 32, .6); pointer-events: none; }
   .empty-photo { padding: 18px; border-radius: 16px; border: 1px dashed var(--line-strong); text-align: center; }
-  .savebar { display: grid; gap: 10px; }
 
   /* Mostrar u ocultar según la forma de cobrar. */
   .layout[data-pricing='fixed'] .per-only { display: none; }
@@ -215,8 +235,10 @@ const options = await db
 
 <script>
   import { actions, isInputError } from 'astro:actions';
+  import { NETWORK_ERROR, panelFetch, runAction, showPanelError } from '../../../../lib/panel-client';
 
   const form = document.getElementById('bundle') as HTMLFormElement;
+  const afterSave = document.getElementById('after-save')!;
   const id = form.dataset.id!;
   const errorBox = document.getElementById('error')!;
   const okBox = document.getElementById('ok')!;
@@ -230,9 +252,18 @@ const options = await db
       unitPrice: Number(li.querySelector<HTMLInputElement>('[data-unit-price]')!.value) || 0,
     }));
   const say = (box: HTMLElement | null, msg?: string) => {
-    errorBox.hidden = okBox.hidden = true;
+    errorBox.hidden = okBox.hidden = afterSave.hidden = true;
     if (box && msg) { box.textContent = msg; box.hidden = false; }
   };
+
+  // Al volver de guardar (la página se recarga) se confirma y se ofrece publicar.
+  const SAVED_KEY = 'blend:guardado';
+  if (sessionStorage.getItem(SAVED_KEY) === location.pathname) {
+    say(okBox, 'Combo guardado.');
+    afterSave.hidden = false;
+  }
+  sessionStorage.removeItem(SAVED_KEY);
+  form.addEventListener('input', () => (afterSave.hidden = true));
 
   document.querySelectorAll<HTMLElement>('.dot[data-color]').forEach((el) => { if (el.dataset.color) el.style.background = el.dataset.color; });
 
@@ -281,19 +312,34 @@ const options = await db
   document.getElementById('upload')!.addEventListener('change', async (e) => {
     const input = e.currentTarget as HTMLInputElement;
     if (!input.files?.[0]) return;
-    status.hidden = false;
-    status.textContent = 'Subiendo foto…';
+    const tell = (msg: string, bad = false) => {
+      status.className = bad ? 'alert alert-bad' : 'small muted';
+      status.textContent = msg;
+      status.hidden = false;
+    };
+    tell('Subiendo foto…');
     const data = new FormData();
     data.append('file', input.files[0]);
-    const res = await fetch(`/admin/api/combos/${id}/imagen`, { method: 'POST', body: data });
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) { status.textContent = body.error ?? 'No se pudo subir la foto.'; return; }
+    input.value = '';
+    try {
+      const { ok, body } = await panelFetch(`/admin/api/combos/${id}/imagen`, { method: 'POST', body: data }, 'No se pudo subir la foto. Inténtalo de nuevo.');
+      if (!ok) return tell(body.error, true);
+    } catch (err) {
+      status.className = 'alert alert-bad';
+      return showPanelError(status, err, 'No se pudo subir la foto. Inténtalo de nuevo.');
+    }
     location.reload();
   });
   document.getElementById('remove-photo')?.addEventListener('click', async () => {
     if (!confirm('¿Quitar la foto del combo?')) return;
-    const res = await fetch(`/admin/api/combos/${id}/imagen`, { method: 'DELETE' });
-    if (res.ok) location.reload();
+    try {
+      const { ok, body } = await panelFetch(`/admin/api/combos/${id}/imagen`, { method: 'DELETE' }, 'No se pudo quitar la foto. Inténtalo de nuevo.');
+      if (!ok) { status.className = 'alert alert-bad'; status.textContent = body.error; status.hidden = false; return; }
+    } catch (err) {
+      status.className = 'alert alert-bad';
+      return showPanelError(status, err, 'No se pudo quitar la foto. Inténtalo de nuevo.');
+    }
+    location.reload();
   });
 
   form.addEventListener('submit', async (e) => {
@@ -301,7 +347,12 @@ const options = await db
     say(null);
     const data = new FormData(form);
     const mode = pricing();
-    const { error } = await actions.catalog.saveBundle({
+    const button = document.getElementById('save') as HTMLButtonElement;
+    button.disabled = true;
+    let error;
+    try {
+      // Sin sesión nunca se dice "Combo guardado": se avisa y se da el enlace para entrar.
+      ({ error } = await runAction(() => actions.catalog.saveBundle({
       id,
       name: String(data.get('name')),
       slug: String(data.get('slug')),
@@ -317,12 +368,19 @@ const options = await db
       variants: rows()
         .filter((r) => r.checked)
         .map((r) => ({ variantId: r.variantId, unitPrice: mode === 'per_item' ? r.unitPrice : null })),
-    });
+      })));
+    } catch (err) {
+      showPanelError(errorBox, err, navigator.onLine ? 'No se pudo guardar. Inténtalo de nuevo.' : NETWORK_ERROR);
+      return;
+    } finally {
+      button.disabled = false;
+    }
     if (error) {
-      say(errorBox, isInputError(error) ? error.issues.map((i) => i.message).join(' · ') : error.message);
+      say(errorBox, (isInputError(error) ? error.issues.map((i) => i.message).filter((m, i, a) => a.indexOf(m) === i).join(' · ') : error.message) || 'No se pudo guardar. Inténtalo de nuevo.');
       return;
     }
     say(okBox, 'Combo guardado.');
+    sessionStorage.setItem(SAVED_KEY, location.pathname);
     setTimeout(() => location.reload(), 600);
   });
 </script>

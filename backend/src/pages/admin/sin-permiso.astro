@@ -1,0 +1,23 @@
+---
+// Lo que ve quien abre una página del panel que su cuenta no puede usar (responde 403).
+import AdminLayout from '../../layouts/AdminLayout.astro';
+import { roleLabel } from '../../lib/format';
+
+Astro.response.status = 403;
+const role = roleLabel[Astro.locals.user?.role ?? ''];
+---
+<AdminLayout title="Sin permiso">
+  <section class="card stack notice">
+    <h1>No tienes permiso para ver esta página</h1>
+    <p class="muted">
+      {role ? `Tu cuenta es de tipo «${role}» y esta parte del panel no está incluida.` : 'Esta parte del panel no está incluida en tu cuenta.'}
+      Si la necesitas, pídele a quien tiene la cuenta principal que te cambie el acceso.
+    </p>
+    <p><a class="btn btn-solid" href="/admin">Volver al inicio</a></p>
+  </section>
+</AdminLayout>
+
+<style>
+  .notice { max-width: 620px; }
+  .notice h1 { font-size: clamp(26px, 3vw, 32px); }
+</style>

@@ -7,7 +7,7 @@ import { can } from '../../../../../lib/guard';
 import { clientIp } from '../../../../../lib/ip';
 import { isUuid } from '../../../../../lib/params';
 import { deleteFile, signedDownloadUrl } from '../../../../../lib/storage';
-import { MAX_PDF_BYTES, storePdf } from '../../../../../lib/uploads';
+import { MAX_PDF_BYTES, STORAGE_FAILED, UploadError, storePdf } from '../../../../../lib/uploads';
 
 async function load(id: string | undefined) {
   return isUuid(id) ? db.query.product.findFirst({ where: eq(schema.product.id, id) }) : undefined;
@@ -34,7 +34,9 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
     await audit({ userId: user.id, action: 'product.file_upload', entity: 'product', entityId: product.id, after: { fileName: file.name, size: stored.size }, ip: clientIp(request) });
     return Response.json({ fileName: file.name, fileSize: stored.size });
   } catch (err) {
-    return Response.json({ error: err instanceof Error ? err.message : 'No se pudo guardar el PDF.' }, { status: 400 });
+    if (err instanceof UploadError) return Response.json({ error: err.message }, { status: 400 });
+    console.error('[pdf] no se pudo guardar el PDF', err);
+    return Response.json({ error: STORAGE_FAILED }, { status: 500 });
   }
 };
 

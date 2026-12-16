@@ -8,11 +8,12 @@ import type { OrderStatus } from '../db/schema';
 import { env } from '../env';
 import { getDelivery, QUINDIO } from './delivery';
 import { queueEmail } from './emails';
-import { orderPaidEmail, teamOrderPaidEmail, type EmailItem, type OrderView } from './email-templates';
+import { orderPaidEmail, teamOrderAttentionEmail, teamOrderPaidEmail, type EmailItem, type OrderView } from './email-templates';
 import { formatCOP } from './format';
 import { moveStock, OutOfStockError } from './inventory';
 import { cancelOrder, createCheckoutOrder, getOrder, mapStatus, MercadoPagoError, type MpOrder } from './mercadopago';
-import { notifyPaidOrder } from './telegram';
+import { attentionAdvice, attentionText, missingStock, type AttentionReason } from './order-views';
+import { notifyAttentionOrder, notifyPaidOrder } from './telegram';
 import { hashToken, newToken } from './tokens';
 
 export const RESERVATION_MINUTES = 60;
@@ -32,7 +33,10 @@ export class CheckoutError extends Error {
   }
 }
 
-const BIG_ORDER = 'Para pedidos más grandes escríbenos por WhatsApp.';
+// Mensajes que lee quien compra: siempre con una salida (WhatsApp o volver a intentar).
+export const WHATSAPP_DISPLAY = '311 366 7282';
+export const PAYMENTS_OFF = `Por ahora no podemos recibir pagos en línea. Escríbenos por WhatsApp al ${WHATSAPP_DISPLAY} y te atendemos.`;
+const BIG_ORDER = `Para pedidos más grandes escríbenos por WhatsApp al ${WHATSAPP_DISPLAY}.`;
 
 export const checkoutInput = z.object({
   // Los topes llevan mensaje propio: la web le muestra al comprador el primero que falle.
@@ -42,7 +46,7 @@ export const checkoutInput = z.object({
     .default([]),
   bundles: z
     .array(z.object({ bundleId: z.uuid(), picks: z.array(z.object({ variantId: z.uuid(), qty: z.number().int().min(1).max(48) })).min(1).max(20) }))
-    .max(10, `Un pedido en línea admite hasta 10 cajas. ${BIG_ORDER}`)
+    .max(10, `Un pedido en línea admite hasta 10 combos. ${BIG_ORDER}`)
     .default([]),
   customer: z.object({
     name: z.string().trim().min(2, 'Escribe tu nombre').max(80, 'El nombre es demasiado largo'),
@@ -97,7 +101,7 @@ export async function createCheckout(input: CheckoutInput, ip: string | null) {
   for (const item of input.items) {
     const { v, p } = sellable(item.variantId);
     const isDigital = p.type === 'ebook';
-    if (isDigital && item.qty > 1) throw new CheckoutError('Los e-books se compran de a uno.');
+    if (isDigital && item.qty > 1) throw new CheckoutError('Cada e-book se compra una sola vez por pedido.');
     if (isDigital && !p.fileKey) throw new CheckoutError(`${p.name} todavía no está disponible.`, 409);
     lines.push({ name: p.name, variantName: v.name, productId: p.id, variantId: v.id, bundleId: null, bundleContents: null, isDigital, quantity: item.qty, unitPrice: v.price });
     if (v.trackStock) take(v.id, item.qty);
@@ -122,7 +126,7 @@ export async function createCheckout(input: CheckoutInput, ip: string | null) {
         return { variantId: v.id, name: p.name, qty: pick.qty, ...(unitPrice ? { unitPrice } : {}) };
       });
       const boxPrice = b.pricing === 'per_item' ? contents.reduce((s, c) => s + c.qty * (c.unitPrice ?? 0), 0) : b.price;
-      lines.push({ name: b.name, variantName: contents.map((c) => `${c.qty}× ${c.name}`).join(', '), productId: null, variantId: null, bundleId: b.id, bundleContents: contents, isDigital: false, quantity: 1, unitPrice: boxPrice });
+      lines.push({ name: b.name, variantName: contents.map((c) => `${c.qty} × ${c.name}`).join(', '), productId: null, variantId: null, bundleId: b.id, bundleContents: contents, isDigital: false, quantity: 1, unitPrice: boxPrice });
     }
   }
 
@@ -132,7 +136,7 @@ export async function createCheckout(input: CheckoutInput, ip: string | null) {
   if (hasPhysical) {
     if (!input.delivery) throw new CheckoutError('Escribe la dirección de entrega.');
     const delivery = await getDelivery();
-    if (delivery.fee === null) throw new CheckoutError('Los domicilios todavía no están disponibles en línea. Escríbenos por WhatsApp.', 503);
+    if (delivery.fee === null) throw new CheckoutError(`Por ahora coordinamos los domicilios por WhatsApp. Escríbenos al ${WHATSAPP_DISPLAY}.`, 503);
     if (!delivery.cities.includes(input.delivery.city)) throw new CheckoutError(`Por ahora no hacemos entregas en ${input.delivery.city}.`);
     deliveryFee = delivery.fee;
   }
@@ -170,7 +174,7 @@ export async function createCheckout(input: CheckoutInput, ip: string | null) {
         .returning();
       await tx.insert(schema.orderItem).values(lines.map((l) => ({ ...l, orderId: o.id, total: l.unitPrice * l.quantity })));
       for (const l of stockLines) await moveStock(tx, { variantId: l.variantId, delta: -l.qty, reason: 'reserve', orderId: o.id });
-      await tx.insert(schema.orderEvent).values({ orderId: o.id, type: 'created', message: `Checkout iniciado por ${formatCOP(total)}` });
+      await tx.insert(schema.orderEvent).values({ orderId: o.id, type: 'created', message: `El cliente empezó el pedido por ${formatCOP(total)}. Todavía no ha pagado.` });
       return o;
     });
   } catch (err) {
@@ -198,10 +202,10 @@ export async function createCheckout(input: CheckoutInput, ip: string | null) {
     return { id: order.id, number: orderNumber(order.number), token, checkoutUrl: mp.checkout_url };
   } catch (err) {
     // Sin enlace de pago no hay pedido: se devuelve el stock.
-    await setStatus(order.id, 'failed', `No se pudo crear el pago en Mercado Pago (${err instanceof Error ? err.message : 'error'})`);
-    if (err instanceof MercadoPagoError && err.status === 503) throw new CheckoutError('Los pagos en línea todavía no están activos.', 503);
+    await setStatus(order.id, 'failed', 'No se pudo abrir el pago en Mercado Pago: el pedido se cerró sin cobrar.');
+    if (err instanceof MercadoPagoError && err.status === 503) throw new CheckoutError(PAYMENTS_OFF, 503);
     console.error('mercadopago.create', err instanceof MercadoPagoError ? { status: err.status, body: err.body } : err);
-    throw new CheckoutError('No pudimos conectar con Mercado Pago. Intenta de nuevo en un momento.', 502);
+    throw new CheckoutError('No pudimos abrir el pago. Inténtalo de nuevo en un momento.', 502);
   }
 }
 
@@ -215,7 +219,13 @@ async function releaseStock(tx: Tx, o: Order, note: string) {
 
 // Aplica un estado al pedido con el registro bloqueado (dos webhooks a la vez no se pisan).
 // Devuelve lo que hay que hacer después de confirmar la transacción (correos).
-export async function setStatus(orderId: string, next: OrderStatus, message: string, extra: { mp?: MpOrder; userId?: string } = {}) {
+export async function setStatus(
+  orderId: string,
+  next: OrderStatus,
+  message: string,
+  // attention: por qué queda en revisión (para el aviso al equipo), cuando se pide ese estado directamente.
+  extra: { mp?: MpOrder; userId?: string; attention?: AttentionReason } = {},
+) {
   const after: (() => Promise<void>)[] = [];
   await db.transaction(async (tx) => {
     const [o] = await tx.select().from(schema.order).where(eq(schema.order.id, orderId)).for('update');
@@ -227,12 +237,17 @@ export async function setStatus(orderId: string, next: OrderStatus, message: str
     }
     // Un pedido pagado solo puede pasar a reembolsado; uno reembolsado ya no cambia.
     if ((o.status === 'paid' && next !== 'refunded') || o.status === 'refunded') {
-      await tx.insert(schema.orderEvent).values({ orderId: o.id, type: 'ignored', message: `Se ignoró el cambio a "${next}" (el pedido está ${o.status})` });
+      await tx.insert(schema.orderEvent).values({
+        orderId: o.id,
+        type: 'ignored',
+        message: `Llegó un aviso de Mercado Pago (“${STATUS_WORD[next]}”) cuando el pedido ya estaba ${STATUS_WORD[o.status]}: no se cambió nada.`,
+      });
       return;
     }
 
     let status = next;
     let note = message;
+    let reason: AttentionReason | undefined = next === 'attention' ? extra.attention ?? { kind: 'other' } : undefined;
     const updates: Partial<Order> = { ...mpFields, updatedAt: new Date() };
 
     if (next === 'paid') {
@@ -248,7 +263,9 @@ export async function setStatus(orderId: string, next: OrderStatus, message: str
           if (!(err instanceof OutOfStockError)) throw err;
           stockOk = false;
           status = 'attention';
-          note = `${message}. Ya no hay stock para todo el pedido: contactar al cliente (entregar parcial o reembolsar).`;
+          reason = { kind: 'stock', products: await missingStock(o, tx) };
+          // Ya estaba en revisión y se volvió a intentar (botón "Ya repuse el producto"): se anota sin repetir el aviso.
+          note = o.status === 'attention' ? `Se intentó confirmar el pedido, pero ${lowerFirst(attentionText(reason))}` : attentionText(reason);
         }
       }
       if (stockOk) {
@@ -257,7 +274,8 @@ export async function setStatus(orderId: string, next: OrderStatus, message: str
       }
       // Un pago rechazado que después se aprueba vuelve a quedar por despachar.
       if (o.hasPhysical && o.fulfillment === 'canceled') updates.fulfillment = 'pending';
-      updates.paidAt = new Date();
+      // La fecha de pago es la del cobro: no cambia si el pedido se confirma después de una revisión.
+      updates.paidAt = o.paidAt ?? new Date();
       updates.reservedUntil = null;
     } else if (next === 'failed' || next === 'canceled') {
       await releaseStock(tx, o, message);
@@ -276,31 +294,55 @@ export async function setStatus(orderId: string, next: OrderStatus, message: str
 
     await tx.update(schema.order).set({ ...updates, status }).where(eq(schema.order.id, o.id));
     await tx.insert(schema.orderEvent).values({ orderId: o.id, type: status, message: note, userId: extra.userId ?? null });
+    // Un pedido que entra a revisión ya está cobrado: el equipo se entera de una vez, con el motivo.
+    if (status === 'attention' && o.status !== 'attention' && reason) {
+      const why = reason;
+      after.push(() => onAttention(o.id, why));
+    }
   });
   for (const fn of after) await fn().catch((err) => console.error('post-pago', err));
 }
 
+const STATUS_WORD: Record<OrderStatus, string> = {
+  pending: 'esperando pago',
+  processing: 'pago en proceso',
+  paid: 'pagado',
+  failed: 'pago rechazado',
+  canceled: 'cancelado',
+  refunded: 'reembolsado',
+  attention: 'en revisión',
+};
+const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
+
+// Resultado de consultar un pedido en Mercado Pago. reason: código corto para el registro de avisos;
+// message: lo mismo en palabras, para quien lo consulta desde el panel.
+export type SyncResult = { ok: true; status: OrderStatus } | { ok: false; reason: string; message: string };
+
 // Trae el pedido de Mercado Pago y lo aplica, después de comprobar que corresponde al nuestro.
-export async function syncFromMercadoPago(mpOrderId: string) {
+export async function syncFromMercadoPago(mpOrderId: string): Promise<SyncResult> {
   const mp = await getOrder(mpOrderId);
   // Órdenes de la misma cuenta que no son de la web (referencia que no es un id de pedido): se ignoran
   // en vez de fallar, para que Mercado Pago no reintente el aviso durante días.
   const ref = mp.external_reference && /^[0-9a-f-]{36}$/i.test(mp.external_reference) ? mp.external_reference : null;
-  if (mp.external_reference && !ref) return { ok: false, reason: 'orden ajena a la web' };
+  const foreign = 'Ese pago de Mercado Pago no corresponde a este pedido.';
+  if (mp.external_reference && !ref) return { ok: false, reason: 'orden ajena a la web', message: foreign };
   const o = await db.query.order.findFirst({
     where: ref ? eq(schema.order.id, ref) : eq(schema.order.mpOrderId, mpOrderId),
   });
-  if (!o) return { ok: false, reason: 'pedido desconocido' };
-  if (o.mpOrderId && o.mpOrderId !== mp.id) return { ok: false, reason: 'el id de Mercado Pago no coincide' };
+  if (!o) return { ok: false, reason: 'pedido desconocido', message: foreign };
+  if (o.mpOrderId && o.mpOrderId !== mp.id) return { ok: false, reason: 'el id de Mercado Pago no coincide', message: foreign };
   const next = mapStatus(mp);
   if (next === 'paid' && Math.round(Number(mp.total_amount)) !== o.total) {
-    await setStatus(o.id, 'attention', `Mercado Pago reporta un monto (${mp.total_amount}) distinto al del pedido (${o.total}). Revisar antes de entregar.`, { mp });
-    return { ok: false, reason: 'monto distinto' };
+    const attention: AttentionReason = { kind: 'amount', paid: Math.round(Number(mp.total_amount)), expected: o.total };
+    await setStatus(o.id, 'attention', attentionText(attention), { mp, attention });
+    return { ok: false, reason: 'monto distinto', message: `${attentionText(attention)} El pedido queda en revisión.` };
   }
   if (next === 'paid' && mp.currency && mp.currency !== 'COP') {
-    await setStatus(o.id, 'attention', `Moneda inesperada (${mp.currency}). Revisar antes de entregar.`, { mp });
-    return { ok: false, reason: 'moneda distinta' };
+    const attention: AttentionReason = { kind: 'currency', currency: mp.currency };
+    await setStatus(o.id, 'attention', attentionText(attention), { mp, attention });
+    return { ok: false, reason: 'moneda distinta', message: `${attentionText(attention)} El pedido queda en revisión.` };
   }
+  // El detalle técnico de Mercado Pago queda en el pedido (mpStatus); el historial lo cuenta en palabras.
   const labels: Record<OrderStatus, string> = {
     pending: 'Esperando el pago',
     processing: 'Pago en proceso',
@@ -310,7 +352,7 @@ export async function syncFromMercadoPago(mpOrderId: string) {
     refunded: 'Pago reembolsado',
     attention: 'Requiere atención',
   };
-  await setStatus(o.id, next, `${labels[next]} en Mercado Pago (${mp.status}${mp.status_detail ? ` / ${mp.status_detail}` : ''})`, { mp });
+  await setStatus(o.id, next, `${labels[next]} en Mercado Pago`, { mp });
   return { ok: true, status: next };
 }
 
@@ -330,7 +372,7 @@ export async function expireReservations() {
       if (!res || !res.ok || res.status !== 'pending') continue;
       await cancelOrder(o.mpOrderId).catch(() => {});
     }
-    await setStatus(o.id, 'canceled', `La reserva venció a los ${RESERVATION_MINUTES} minutos sin pago`);
+    await setStatus(o.id, 'canceled', 'Se venció el tiempo para pagar: el pedido se canceló solo y las unidades volvieron al inventario.');
   }
   return stale.length;
 }
@@ -427,6 +469,29 @@ async function onPaid(orderId: string) {
     await notifyPaidOrder(n, o, items);
   } catch (err) {
     console.error('telegram pedido pagado', err instanceof Error ? err.message : err);
+  }
+}
+
+// Pedido cobrado que quedó en revisión: aviso al equipo por los mismos canales de una compra (correo y Telegram).
+// Al cliente no se le escribe solo: el equipo decide cómo resolverlo.
+async function onAttention(orderId: string, reason: AttentionReason) {
+  const o = await db.query.order.findFirst({ where: eq(schema.order.id, orderId) });
+  if (!o || o.status !== 'attention') return;
+  const items = await db.query.orderItem.findMany({ where: eq(schema.orderItem.orderId, o.id) });
+  const n = orderNumber(o.number);
+  const why = attentionText(reason);
+  const advice = attentionAdvice(reason.kind);
+
+  if (env.ORDERS_NOTIFY_EMAIL) {
+    const { view, list } = await emailOrderData(o, items);
+    const team = teamOrderAttentionEmail(view, list, { reason: why, advice, panelUrl: `${env.ADMIN_ORIGIN}/admin/pedidos/${o.id}` });
+    await queueEmail({ orderId: o.id, kind: 'team_attention', to: env.ORDERS_NOTIFY_EMAIL, subject: team.subject, body: team.text, html: team.html });
+  }
+
+  try {
+    await notifyAttentionOrder(n, o, why, advice);
+  } catch (err) {
+    console.error('telegram pedido en revisión', err instanceof Error ? err.message : err);
   }
 }
 

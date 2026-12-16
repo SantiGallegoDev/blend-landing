@@ -3,17 +3,21 @@ import { actions, isInputError } from 'astro:actions';
 import { and, asc, desc, eq, isNull } from 'drizzle-orm';
 import AdminLayout from '../../../layouts/AdminLayout.astro';
 import { db, schema } from '../../../db';
-import { can, requirePermission } from '../../../lib/guard';
-import { formatCOP, formatDate, fulfillmentLabel, orderStatusBadge, orderStatusLabel } from '../../../lib/format';
+import { can, notFoundPage, requirePermission } from '../../../lib/guard';
+import {
+  deliveryStatus, formatCOP, formatDate, fulfillmentHelp, fulfillmentLabel, fulfillmentSteps, mpStatusText, nextStep, orderStatusBadge, orderStatusHelp, orderStatusLabel,
+} from '../../../lib/format';
+import { attentionAdvice, attentionKind, attentionText, eventText, isCharged, missingStock, waPhone, whatsappLink } from '../../../lib/order-views';
 import { orderNumber } from '../../../lib/orders';
 import { isUuid } from '../../../lib/params';
 
-const denied = requirePermission(Astro, 'pedidos');
+const denied = await requirePermission(Astro, 'pedidos');
 if (denied) return denied;
 
 const me = Astro.locals.user!;
 const o = isUuid(Astro.params.id) ? await db.query.order.findFirst({ where: eq(schema.order.id, Astro.params.id) }) : undefined;
-if (!o) return new Response('No encontrado', { status: 404 });
+if (!o) return await notFoundPage(Astro);
+const n = orderNumber(o.number);
 const items = await db.query.orderItem.findMany({ where: eq(schema.orderItem.orderId, o.id) });
 const events = await db
   .select({ e: schema.orderEvent, who: schema.user.name })
@@ -27,35 +31,84 @@ const grants = await db.query.downloadGrant.findMany({
 });
 const emails = await db.query.emailLog.findMany({ where: eq(schema.emailLog.orderId, o.id), orderBy: [desc(schema.emailLog.id)] });
 
+// Cada acción dice qué pasó: ese texto se muestra arriba en vez de un "Listo" genérico.
 const results = [actions.orders.setFulfillment, actions.orders.addNote, actions.orders.sync, actions.orders.cancel, actions.orders.refund, actions.orders.resendDownloads].map((a) => Astro.getActionResult(a));
 const err = results.find((r) => r?.error)?.error;
 const errorMsg = err && (isInputError(err) ? err.issues.map((i) => i.message).join(' · ') : err.message);
-const done = results.some((r) => r && !r.error);
+const okMsg = results.find((r) => r && !r.error)?.data?.message;
 
-const steps = ['pending', 'preparing', 'dispatched', 'delivered'] as const;
-const canCancel = ['pending', 'processing', 'attention', 'failed'].includes(o.status);
-const canRefund = ['paid', 'attention'].includes(o.status) && !!o.mpOrderId && can(me.role, 'reembolsos');
-const waPhone = o.phone.replace(/\D/g, '').replace(/^(?!57)(\d{10})$/, '57$1');
+// Cobrado = Mercado Pago ya recibió la plata: no se cancela, se reembolsa.
+const charged = isCharged(o);
+const canCancel = ['pending', 'processing', 'attention', 'failed'].includes(o.status) && !charged;
+const refundable = ['paid', 'attention'].includes(o.status) && !!o.mpOrderId;
+const mayRefund = can(me.role, 'reembolsos');
+const delivery = o.hasPhysical ? deliveryStatus(o) : null;
+
+// Pedido en revisión: por qué y qué hacer, sin mandar a leer el historial.
+const inReview = o.status === 'attention';
+const lastAttention = inReview ? events.find(({ e }) => e.type === 'attention')?.e.message : null;
+const reviewKind = inReview ? attentionKind(o, lastAttention) : null;
+const missing = reviewKind === 'stock' ? await missingStock(o) : [];
+const reviewText = !inReview
+  ? ''
+  : reviewKind === 'stock'
+    ? missing.length
+      ? attentionText({ kind: 'stock', products: missing })
+      : 'Cuando llegó el pago no había unidades suficientes, pero ahora sí alcanzan: ya puedes confirmar el pedido.'
+    : lastAttention
+      ? eventText(lastAttention)
+      : attentionText({ kind: 'other' });
+
+// Entrega: un solo botón con el paso siguiente; devolverse un paso pide confirmación.
+const steps: readonly string[] = fulfillmentSteps;
+const stepIndex = steps.indexOf(o.fulfillment);
+const next = o.fulfillment === 'canceled' ? { value: 'pending', label: 'Reactivar la entrega' } : nextStep[o.fulfillment];
+const previous = stepIndex > 0 ? steps[stepIndex - 1] : null;
+const phone = waPhone(o.phone);
 ---
-<AdminLayout title={orderNumber(o.number)}>
+<AdminLayout title={n}>
   <div class="head">
     <div>
-      <a href="/admin/pedidos" class="small muted">← Pedidos</a>
-      <h1 class="mono-title">{orderNumber(o.number)}</h1>
+      <a href="/admin/pedidos" class="small muted back">← Pedidos</a>
+      <h1 class="mono-title">{n}</h1>
       <p class="row">
         <span class:list={['badge', orderStatusBadge[o.status]]}>{orderStatusLabel[o.status]}</span>
-        {o.hasPhysical && <span class="badge">{fulfillmentLabel[o.fulfillment]}</span>}
+        {delivery && <span class="badge">{delivery}</span>}
         <span class="small muted">{formatDate(o.createdAt)}</span>
       </p>
+      {orderStatusHelp[o.status] && <p class="help status-help">{orderStatusHelp[o.status]}</p>}
     </div>
   </div>
-  {errorMsg && <p class="alert alert-bad">{errorMsg}</p>}
-  {done && <p class="alert alert-ok">Listo.</p>}
-  {o.status === 'attention' && <p class="alert alert-warn">Este pedido necesita revisión. Mira el historial para ver el motivo.</p>}
+  {errorMsg && <p class="alert alert-bad" role="alert">{errorMsg}</p>}
+  {okMsg && <p class="alert alert-ok" role="status">{okMsg}</p>}
+
+  {inReview && (
+    <section class="card stack review" aria-labelledby="review-title">
+      <h2 id="review-title">Este pedido necesita que lo revises</h2>
+      <p>El cliente <strong>ya pagó {formatCOP(o.total)}</strong>, pero el pedido no quedó confirmado. Mientras esté así no se despacha{o.hasDigital ? ' ni se envían los e-books' : ''}.</p>
+      <p><strong>Qué pasó:</strong> <span id="review-reason">{reviewText}</span></p>
+      <p><strong>Qué hacer:</strong> {attentionAdvice(reviewKind ?? 'other')}</p>
+      <div class="review-actions">
+        {o.mpOrderId && (
+          <form method="post" action={actions.orders.sync}>
+            <input type="hidden" name="orderId" value={o.id} />
+            <button class="btn btn-solid">{reviewKind === 'stock' ? 'Ya repuse el producto: confirmar pedido' : 'Volver a revisar el pago'}</button>
+          </form>
+        )}
+        {refundable && mayRefund && (
+          <form method="post" action={actions.orders.refund} data-confirm={`¿Reembolsar ${formatCOP(o.total)} a ${o.customerName}? No se puede deshacer.`}>
+            <input type="hidden" name="orderId" value={o.id} />
+            <button class="btn btn-danger">Reembolsar total</button>
+          </form>
+        )}
+      </div>
+      {refundable && !mayRefund && <p class="small">Tu cuenta no puede hacer reembolsos. Si hay que devolver el dinero, pídeselo a quien tiene la cuenta principal.</p>}
+    </section>
+  )}
 
   <div class="grid">
     <div class="col">
-      <section class="card stack">
+      <section class="card stack sec-items">
         <h2>Productos</h2>
         <table>
           <tbody>
@@ -76,22 +129,35 @@ const waPhone = o.phone.replace(/\D/g, '').replace(/^(?!57)(\d{10})$/, '57$1');
       </section>
 
       {o.hasPhysical && o.status === 'paid' && (
-        <section class="card stack">
+        <section class="card stack sec-delivery">
           <h2>Entrega</h2>
-          <div class="steps">
-            {steps.map((s) => (
-              <form method="post" action={actions.orders.setFulfillment}>
-                <input type="hidden" name="orderId" value={o.id} />
-                <input type="hidden" name="fulfillment" value={s} />
-                <button class:list={['btn', 'btn-sm', o.fulfillment === s && 'btn-solid']} aria-pressed={o.fulfillment === s ? 'true' : 'false'}>{fulfillmentLabel[s]}</button>
-              </form>
-            ))}
-          </div>
+          {stepIndex >= 0 && (
+            <ol class="progress" aria-label="Avance de la entrega">
+              {steps.map((s, i) => (
+                <li class:list={[i < stepIndex && 'is-done', i === stepIndex && 'is-now']} aria-current={i === stepIndex ? 'step' : undefined}>{fulfillmentLabel[s]}</li>
+              ))}
+            </ol>
+          )}
+          <p class="help">{fulfillmentHelp[o.fulfillment]}</p>
+          {next && (
+            <form method="post" action={actions.orders.setFulfillment}>
+              <input type="hidden" name="orderId" value={o.id} />
+              <input type="hidden" name="fulfillment" value={next.value} />
+              <button class="btn btn-solid btn-lg next">{next.label}</button>
+            </form>
+          )}
+          {previous && (
+            <form method="post" action={actions.orders.setFulfillment} data-confirm={`¿Devolver el pedido a «${fulfillmentLabel[previous]}»? Úsalo solo si lo marcaste por error.`}>
+              <input type="hidden" name="orderId" value={o.id} />
+              <input type="hidden" name="fulfillment" value={previous} />
+              <button class="btn-link">Me equivoqué: volver a «{fulfillmentLabel[previous]}»</button>
+            </form>
+          )}
         </section>
       )}
 
       {o.hasDigital && (
-        <section class="card stack">
+        <section class="card stack sec-ebooks">
           <h2>E-books</h2>
           {grants.length ? (
             <ul class="small plain">
@@ -107,7 +173,7 @@ const waPhone = o.phone.replace(/\D/g, '').replace(/^(?!57)(\d{10})$/, '57$1');
         </section>
       )}
 
-      <section class="card stack">
+      <section class="card stack sec-history">
         <h2>Historial</h2>
         <form method="post" action={actions.orders.addNote} class="note">
           <input type="hidden" name="orderId" value={o.id} />
@@ -118,7 +184,7 @@ const waPhone = o.phone.replace(/\D/g, '').replace(/^(?!57)(\d{10})$/, '57$1');
           {events.map(({ e, who }) => (
             <li class:list={[e.type === 'note' && 'is-note']}>
               <span class="small muted">{formatDate(e.createdAt)}{who && ` · ${who}`}</span>
-              <span>{e.message}</span>
+              <span class="wrap-any">{e.type === 'note' ? e.message : eventText(e.message)}</span>
             </li>
           ))}
         </ol>
@@ -126,54 +192,78 @@ const waPhone = o.phone.replace(/\D/g, '').replace(/^(?!57)(\d{10})$/, '57$1');
     </div>
 
     <aside class="col">
-      <section class="card stack">
+      <section class="card stack sec-client">
         <h2>Cliente</h2>
         <p><strong>{o.customerName}</strong></p>
-        <p class="small"><a href={`mailto:${o.email}`}>{o.email}</a></p>
-        <p class="small"><a href={`https://wa.me/${waPhone}`} target="_blank" rel="noopener noreferrer">{o.phone} · WhatsApp</a></p>
         {o.hasPhysical && (
-          <div class="small">
+          <div class="address">
             <p>{o.address}</p>
             <p><strong>{o.city}, Quindío</strong></p>
             {o.deliveryNotes && <p class="muted">“{o.deliveryNotes}”</p>}
           </div>
         )}
+        <div class="contact">
+          <a class="btn btn-solid" href={whatsappLink(o, n)} target="_blank" rel="noopener noreferrer">WhatsApp</a>
+          <a class="btn" href={`tel:+${phone}`}>Llamar</a>
+        </div>
+        <p class="small wrap-any">{o.phone} · <a href={`mailto:${o.email}`}>{o.email}</a></p>
+        <p class="help">WhatsApp se abre con un mensaje ya escrito según el estado del pedido. Puedes cambiarlo antes de enviarlo.</p>
       </section>
 
-      <section class="card stack">
+      <section class="card stack sec-pay">
         <h2>Pago</h2>
         <p class="small">
-          Mercado Pago: {o.mpOrderId ? <span class="mono">{o.mpOrderId}</span> : <span class="muted">sin orden</span>}<br />
-          {o.mpStatus && <span class="muted">Estado: {o.mpStatus}{o.mpStatusDetail ? ` / ${o.mpStatusDetail}` : ''}</span>}
+          {o.mpOrderId ? mpStatusText(o.mpStatus) : <span class="muted">Este pedido no llegó a abrir un pago en Mercado Pago.</span>}
+          {o.paidAt && <><br />Pagado {formatDate(o.paidAt)}</>}
         </p>
-        {o.paidAt && <p class="small">Pagado {formatDate(o.paidAt)}</p>}
-        {o.mpOrderId && (
+        {o.mpOrderId && !inReview && (
           <form method="post" action={actions.orders.sync}>
             <input type="hidden" name="orderId" value={o.id} />
             <button class="btn btn-sm">Consultar estado en Mercado Pago</button>
           </form>
         )}
         {canCancel && (
-          <form method="post" action={actions.orders.cancel} data-confirm="¿Cancelar este pedido? Se anula el pago pendiente y vuelve el stock apartado.">
+          <form method="post" action={actions.orders.cancel} data-confirm="¿Cancelar este pedido? Se anula el cobro pendiente y las unidades apartadas vuelven al inventario.">
             <input type="hidden" name="orderId" value={o.id} />
             <button class="btn btn-sm btn-danger">Cancelar pedido</button>
           </form>
         )}
-        {canRefund && (
-          <form method="post" action={actions.orders.refund} class="stack-sm" data-confirm={`¿Reembolsar ${formatCOP(o.total)} a ${o.customerName}? No se puede deshacer.`}>
-            <input type="hidden" name="orderId" value={o.id} />
-            {o.hasPhysical && <label class="check small"><input type="checkbox" name="restock" /> Devolver las unidades al inventario</label>}
-            <button class="btn btn-sm btn-danger">Reembolsar total</button>
-          </form>
+        {charged && refundable && (
+          <div class="charged stack-sm">
+            <p><strong>Este pedido ya fue cobrado.</strong></p>
+            <p class="small">No se puede cancelar: para deshacerlo hay que devolverle el dinero al cliente.</p>
+            {inReview ? (
+              <p class="small">Las opciones están arriba, en el recuadro de revisión.</p>
+            ) : mayRefund ? (
+              <form method="post" action={actions.orders.refund} class="stack-sm" data-confirm={`¿Reembolsar ${formatCOP(o.total)} a ${o.customerName}? No se puede deshacer.`}>
+                <input type="hidden" name="orderId" value={o.id} />
+                {o.hasPhysical && o.stockState === 'sold' && (
+                  <label class="check small"><input type="checkbox" name="restock" /> Devolver las unidades al inventario</label>
+                )}
+                <button class="btn btn-sm btn-danger">Reembolsar total</button>
+              </form>
+            ) : (
+              <p class="small">Tu cuenta no puede hacer reembolsos. Si hay que devolver el dinero, pídeselo a quien tiene la cuenta principal.</p>
+            )}
+          </div>
+        )}
+        {o.mpOrderId && (
+          <details class="more-info">
+            <summary>Datos de Mercado Pago</summary>
+            <p class="small wrap-any">
+              Orden: <span class="mono">{o.mpOrderId}</span>
+              {o.mpStatus && <><br />Estado técnico: <span class="mono">{o.mpStatus}{o.mpStatusDetail ? ` / ${o.mpStatusDetail}` : ''}</span></>}
+            </p>
+          </details>
         )}
       </section>
 
       {emails.length > 0 && (
-        <section class="card stack">
+        <section class="card stack sec-mail">
           <h2>Correos</h2>
           <ul class="small plain">
             {emails.map((m) => (
-              <li>
+              <li class="wrap-any">
                 <span class:list={['badge', m.status === 'sent' ? 'badge-ok' : m.status === 'failed' ? 'badge-bad' : '']}>{m.status === 'sent' ? 'Enviado' : m.status === 'failed' ? 'Falló' : 'Pendiente'}</span>
                 {' '}{m.subject}<br /><span class="muted">{m.to} · {formatDate(m.sentAt ?? m.createdAt)}{m.error ? ` · ${m.error}` : ''}</span>
               </li>
@@ -189,22 +279,55 @@ const waPhone = o.phone.replace(/\D/g, '').replace(/^(?!57)(\d{10})$/, '57$1');
   .grid { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr); align-items: start; }
   @media (min-width: 960px) { .grid { grid-template-columns: minmax(0, 1fr) 320px; } }
   .col { display: grid; gap: 20px; min-width: 0; }
+  /* En el celular lo primero es a quién y a dónde se entrega: las columnas se deshacen y cada tarjeta toma su turno. */
+  @media (max-width: 959px) {
+    .col { display: contents; }
+    .sec-client { order: 1; }
+    .sec-delivery { order: 2; }
+    .sec-items { order: 3; }
+    .sec-pay { order: 4; }
+    .sec-ebooks { order: 5; }
+    .sec-history { order: 6; }
+    .sec-mail { order: 7; }
+  }
   .mono-title { font-family: var(--serif); letter-spacing: -.01em; }
+  .back { display: inline-flex; align-items: center; min-height: 32px; }
+  .status-help { margin-top: 8px; max-width: 620px; }
   .end { text-align: right; white-space: nowrap; }
   .total td { font-weight: 500; border-bottom: 0; }
-  .steps { display: flex; gap: 8px; flex-wrap: wrap; }
   .plain { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
   .note { display: flex; gap: 8px; }
+  .note input { flex: 1; min-width: 0; }
   .timeline { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
   .timeline li { display: grid; gap: 2px; padding-left: 14px; border-left: 2px solid var(--line); }
   .timeline li.is-note { border-left-color: var(--latte); }
   .stack-sm { display: grid; gap: 8px; }
-  .check { display: flex; gap: 8px; align-items: center; }
-  .check input { width: auto; }
   td .badge { margin-top: 4px; }
+
+  /* Pedido en revisión: lo primero que se ve. */
+  .review { background: #FBEED3; border-color: rgba(138, 90, 18, .25); color: var(--ink); }
+  .review h2 { color: var(--warn); }
+  .review-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+
+  /* Entrega */
+  .progress { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; font-size: 13px; }
+  .progress li { padding: 5px 12px; border-radius: 999px; background: rgba(42, 37, 32, .06); color: var(--ink-3); }
+  .progress li.is-done { background: var(--ok-bg); color: var(--ok); }
+  .progress li.is-now { background: var(--ink); color: var(--warm); font-weight: 500; }
+  .next { width: 100%; }
+  @media (min-width: 960px) { .next { width: auto; } }
+
+  /* Cliente: contacto a un toque. */
+  .address { display: grid; gap: 2px; font-size: 15px; }
+  .contact { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .contact .btn { min-height: 48px; }
+
+  /* Pago ya cobrado. */
+  .charged { padding: 14px; border-radius: var(--r-sm); background: var(--warn-bg); border: 1px solid rgba(138, 90, 18, .16); }
 </style>
 
 <script>
+  // Las acciones que no se pueden deshacer piden confirmar antes de enviarse.
   document.querySelectorAll<HTMLFormElement>('form[data-confirm]').forEach((form) => {
     form.addEventListener('submit', (e) => {
       if (!confirm(form.dataset.confirm!)) e.preventDefault();

@@ -4,10 +4,10 @@ import { asc } from 'drizzle-orm';
 import AdminLayout from '../../../layouts/AdminLayout.astro';
 import { db, schema } from '../../../db';
 import { requirePermission } from '../../../lib/guard';
-import { formatCOP, statusLabel } from '../../../lib/format';
+import { formatCOP, lineLabel, statusLabel } from '../../../lib/format';
 import { adminMediaUrl } from '../../../lib/media';
 
-const denied = requirePermission(Astro, 'productos');
+const denied = await requirePermission(Astro, 'productos');
 if (denied) return denied;
 
 const created = Astro.getActionResult(actions.catalog.createProduct);
@@ -48,7 +48,7 @@ const createError = created?.error && (isInputError(created.error) ? created.err
   <div class="head">
     <div>
       <h1>Productos</h1>
-      <p class="muted">Precios, fotos, textos y variantes. Los cambios llegan a la web al publicar.</p>
+      <p class="muted">Precios, fotos, textos y variantes. Toca un producto para editarlo. Los cambios llegan a la web al usar “Publicar cambios”.</p>
     </div>
     <form method="post" action={actions.catalog.createProduct} class="new">
       <select name="type" aria-label="Tipo">
@@ -75,11 +75,11 @@ const createError = created?.error && (isInputError(created.error) ? created.err
                   {t ? <img src={adminMediaUrl(t.key)} alt="" width="56" height="56" loading="lazy" data-focus={t.focus} data-fit={t.fit} /> : <span class="noimg" data-color={p.coverColor ?? p.flavorColor ?? ''}>{p.name.slice(0, 1)}</span>}
                   <span class="pname">
                     <strong>{p.name}</strong>
-                    <span class="small muted">{p.type === 'drink' ? [p.line, p.volume].filter(Boolean).join(' · ') : p.subtitle ?? p.format}</span>
+                    <span class="small muted">{p.type === 'drink' ? [p.line ? lineLabel[p.line] ?? p.line : null, p.volume].filter(Boolean).join(' · ') : p.subtitle ?? p.format}</span>
                   </span>
-                  <span class="small">{priceRange(p.id)}</span>
-                  <span class="small">{stock ? <span class:list={['badge', stock.total === 0 ? 'badge-bad' : stock.low ? 'badge-warn' : '']}>{stock.total} en stock</span> : p.type === 'ebook' ? (p.fileKey ? <span class="badge">PDF listo</span> : <span class="badge badge-warn">Sin PDF</span>) : '—'}</span>
-                  <span><span class:list={['badge', p.status === 'active' ? 'badge-ok' : p.status === 'archived' ? 'badge-bad' : 'badge-warn']}>{statusLabel[p.status]}</span></span>
+                  <span class="small pprice">{priceRange(p.id)}</span>
+                  <span class="small pstock">{stock ? <span class:list={['badge', stock.total === 0 ? 'badge-bad' : stock.low ? 'badge-warn' : '']}>{stock.total} en stock</span> : p.type === 'ebook' ? (p.fileKey ? <span class="badge">PDF listo</span> : <span class="badge badge-warn">Sin PDF</span>) : '—'}</span>
+                  <span class="pstatus"><span class:list={['badge', p.status === 'active' ? 'badge-ok' : p.status === 'archived' ? 'badge-bad' : 'badge-warn']}>{statusLabel[p.status]}</span></span>
                 </a>
               </li>
             );
@@ -105,8 +105,8 @@ const createError = created?.error && (isInputError(created.error) ? created.err
         <li>
           <a href={`/admin/productos/combos/${b.id}`} class="prow brow">
             <span class="pname"><strong>{b.name}</strong><span class="small muted">{b.size} unidades · {b.pricing === 'per_item' ? 'precio por sabor' : 'precio por caja'}{b.featured ? ' · destacado' : ''}</span></span>
-            <span class="small">{b.pricing === 'per_item' ? `desde ${formatCOP(b.price)}` : formatCOP(b.price)}</span>
-            <span><span class:list={['badge', b.active ? 'badge-ok' : 'badge-warn']}>{b.active ? 'Activo' : 'Inactivo'}</span></span>
+            <span class="small pprice">{b.pricing === 'per_item' ? `desde ${formatCOP(b.price)}` : formatCOP(b.price)}</span>
+            <span class="pstatus"><span class:list={['badge', b.active ? 'badge-ok' : 'badge-warn']}>{b.active ? 'Activo' : 'Inactivo'}</span></span>
           </a>
         </li>
       ))}
@@ -135,11 +135,20 @@ const createError = created?.error && (isInputError(created.error) ? created.err
   .prow img, .noimg { width: 56px; height: 56px; border-radius: 10px; object-fit: cover; background: var(--cream); }
   .noimg { display: grid; place-items: center; font-weight: 500; color: var(--ink-2); }
   .pname { display: grid; gap: 2px; min-width: 0; }
+  /* En el celular cada producto ocupa dos renglones: nombre y estado arriba; precio y existencias abajo. */
   @media (max-width: 720px) {
-    .prow { grid-template-columns: 56px minmax(0, 1fr) auto; }
-    .prow > :nth-child(3), .prow > :nth-child(4) { display: none; }
-    .brow { grid-template-columns: minmax(0, 1fr) auto auto; }
-    .brow > :nth-child(2) { display: block; }
+    .new, .new input, .new select { width: 100%; }
+    .new .btn { width: 100%; }
+    .prow { grid-template-columns: 56px minmax(0, 1fr) auto; gap: 6px 12px; padding: 12px 4px; }
+    .prow > img, .prow > .noimg { grid-column: 1; grid-row: 1 / span 2; align-self: start; }
+    .prow > .pname { grid-column: 2; grid-row: 1; }
+    .prow > .pstatus { grid-column: 3; grid-row: 1; justify-self: end; }
+    .prow > .pprice { grid-column: 2; grid-row: 2; font-size: 14px; font-weight: 500; }
+    .prow > .pstock { grid-column: 3; grid-row: 2; justify-self: end; }
+    .brow { grid-template-columns: minmax(0, 1fr) auto; }
+    .brow > .pname { grid-column: 1; }
+    .brow > .pstatus { grid-column: 2; }
+    .brow > .pprice { grid-column: 1 / -1; }
   }
 </style>
 

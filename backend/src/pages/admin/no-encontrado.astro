@@ -1,0 +1,24 @@
+---
+// Lo que ve quien abre un pedido, producto o combo que no existe (responde 404).
+import AdminLayout from '../../layouts/AdminLayout.astro';
+import { can } from '../../lib/guard';
+
+Astro.response.status = 404;
+const role = Astro.locals.user?.role;
+---
+<AdminLayout title="No encontrado">
+  <section class="card stack notice">
+    <h1>No encontramos esa página</h1>
+    <p class="muted">Puede que el enlace esté mal escrito o que lo que buscas ya no exista.</p>
+    <p class="row">
+      <a class="btn btn-solid" href="/admin">Volver al inicio</a>
+      {can(role, 'pedidos') && <a class="btn" href="/admin/pedidos">Ver pedidos</a>}
+      {can(role, 'productos') && <a class="btn" href="/admin/productos">Ver productos</a>}
+    </p>
+  </section>
+</AdminLayout>
+
+<style>
+  .notice { max-width: 620px; }
+  .notice h1 { font-size: clamp(26px, 3vw, 32px); }
+</style>

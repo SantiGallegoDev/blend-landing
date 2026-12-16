@@ -52,4 +52,7 @@ export const mocks = {
   tgMessages: async () => (await mocks.state()).tgMessages,
   failTelegram: (chatId: string, code: number | null) => control('/tg/fail', { chat_id: chatId, code }),
   vercelHooks: async () => (await mocks.state()).vercelHooks,
+  // Las próximas `times` publicaciones fallan: 'status' responde ese código, 'drop' corta la conexión y
+  // 'hang' no responde nunca. Con times = 0 se quita la falla.
+  failVercel: (mode: 'status' | 'drop' | 'hang', times: number, status = 500) => control('/vercel/fail', { mode, status, times }),
 };

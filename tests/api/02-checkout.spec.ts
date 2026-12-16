@@ -28,7 +28,7 @@ test.describe('checkout: quién puede llamarlo', () => {
     for (let i = 0; i < 10; i++) expect((await postCheckout(request, {}, { ip })).status(), `intento ${i + 1}`).toBe(400);
     const blocked = await postCheckout(request, valid(), { ip });
     expect(blocked.status()).toBe(429);
-    expect((await blocked.json()).error).toContain('Demasiados intentos');
+    expect((await blocked.json()).error).toBe('Hiciste demasiados intentos seguidos. Espera unos minutos e inténtalo de nuevo.');
     // Otra IP sigue pudiendo comprar.
     expect((await postCheckout(request, valid())).status()).toBe(201);
   });
@@ -125,7 +125,7 @@ test.describe('checkout: validación de datos', () => {
   test('los e-books se compran de a uno', async ({ request }) => {
     const res = await postCheckout(request, { items: [{ variantId: seed().ebook.variantId, qty: 2 }], customer: customer(), consent: true });
     expect(res.status()).toBe(400);
-    expect((await res.json()).error).toBe('Los e-books se compran de a uno.');
+    expect((await res.json()).error).toBe('Cada e-book se compra una sola vez por pedido.');
   });
 
   test('combo: exige exactamente 6 unidades y solo sabores elegibles', async ({ request }) => {
@@ -257,12 +257,12 @@ test.describe('checkout: pedido creado', () => {
     expect(await db.stock(detox.id)).toBe(before.detox - 4);
     expect(await db.stock(pink.id)).toBe(before.pink - 2);
     const [item] = await db.items(order.id);
-    expect(item).toMatchObject({ name: 'Six pack Flow', variant_name: '4× Detox, 2× Pink Cloud', quantity: 1, unit_price: combo.price, bundle_id: combo.id });
+    expect(item).toMatchObject({ name: 'Six pack Flow', variant_name: '4 × Detox, 2 × Pink Cloud', quantity: 1, unit_price: combo.price, bundle_id: combo.id });
     expect(item.bundle_contents).toEqual([
       { variantId: detox.id, name: 'Detox', qty: 4 },
       { variantId: pink.id, name: 'Pink Cloud', qty: 2 },
     ]);
-    expect((await mocks.mpOrder(order.mpOrderId)).request!.items[0].title).toBe('Six pack Flow (4× Detox, 2× Pink Cloud)');
+    expect((await mocks.mpOrder(order.mpOrderId)).request!.items[0].title).toBe('Six pack Flow (4 × Detox, 2 × Pink Cloud)');
   });
 
   test('la misma variante suelta y dentro de un combo se reserva sumada', async ({ request }) => {
@@ -281,7 +281,7 @@ test.describe('checkout: pedido creado', () => {
     await mocks.failMp(500, 1);
     const res = await postCheckout(request, { items: [{ variantId: v.id, qty: 2 }], customer: who, delivery: delivery(), consent: true });
     expect(res.status()).toBe(502);
-    expect((await res.json()).error).toBe('No pudimos conectar con Mercado Pago. Intenta de nuevo en un momento.');
+    expect((await res.json()).error).toBe('No pudimos abrir el pago. Inténtalo de nuevo en un momento.');
     const [row] = await db.ordersByEmail(who.email);
     expect(row).toMatchObject({ status: 'failed', stock_state: 'released', mp_order_id: null, fulfillment: 'canceled' });
     expect(await db.stock(v.id)).toBe(before);

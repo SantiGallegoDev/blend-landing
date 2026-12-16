@@ -8,7 +8,7 @@ import { audit } from '../lib/audit';
 import { forgetTrustedDevices } from '../lib/auth';
 import { sendMail } from '../lib/mail';
 import { invitationEmail } from '../lib/email-templates';
-import { roleLabel } from '../lib/format';
+import { roleHelp, roleLabel } from '../lib/format';
 import { hashToken, newToken } from '../lib/tokens';
 import { createAdminUser } from '../lib/users';
 import { alerts } from './alerts';
@@ -62,8 +62,9 @@ export const server = {
     input: z.object({ id: z.string().min(1) }),
     handler: async ({ id }, ctx) => {
       const me = requireUser(ctx, 'usuarios');
-      await db.update(schema.invitation).set({ revokedAt: new Date() }).where(eq(schema.invitation.id, id));
+      const [revoked] = await db.update(schema.invitation).set({ revokedAt: new Date() }).where(eq(schema.invitation.id, id)).returning({ email: schema.invitation.email });
       await audit({ userId: me.id, action: 'invitation.revoke', entity: 'invitation', entityId: id, ip: ipOf(ctx) });
+      return { message: revoked ? `Invitación de ${revoked.email} anulada: el enlace que recibió ya no sirve.` : 'Esa invitación ya no existe.' };
     },
   }),
 
@@ -74,9 +75,11 @@ export const server = {
       const me = requireUser(ctx, 'usuarios');
       if (userId === me.id) throw new ActionError({ code: 'BAD_REQUEST', message: 'No puedes cambiar tu propio rol.' });
       const target = await db.query.user.findFirst({ where: eq(schema.user.id, userId) });
-      if (!target) throw new ActionError({ code: 'NOT_FOUND' });
+      if (!target) throw new ActionError({ code: 'NOT_FOUND', message: 'Esa cuenta ya no existe.' });
+      if (target.role === role) return { message: `${target.name} ya tenía el rol «${roleLabel[role]}»: no se cambió nada.` };
       await db.update(schema.user).set({ role, updatedAt: new Date() }).where(eq(schema.user.id, userId));
       await audit({ userId: me.id, action: 'user.role', entity: 'user', entityId: userId, before: { role: target.role }, after: { role }, ip: ipOf(ctx) });
+      return { message: `${target.name} ahora tiene el rol «${roleLabel[role]}»: puede usar ${roleHelp[role]}.` };
     },
   }),
 
@@ -86,12 +89,12 @@ export const server = {
     handler: async ({ userId, disabled }, ctx) => {
       const me = requireUser(ctx, 'usuarios');
       if (userId === me.id) throw new ActionError({ code: 'BAD_REQUEST', message: 'No puedes desactivar tu propia cuenta.' });
+      const target = await db.query.user.findFirst({ where: eq(schema.user.id, userId) });
       if (disabled) {
-        // Siempre debe quedar al menos un owner activo.
-        const target = await db.query.user.findFirst({ where: eq(schema.user.id, userId) });
+        // Siempre debe quedar al menos una cuenta principal activa.
         if (target?.role === 'owner') {
           const owners = await db.$count(schema.user, and(eq(schema.user.role, 'owner'), eq(schema.user.disabled, false), ne(schema.user.id, userId)));
-          if (owners === 0) throw new ActionError({ code: 'BAD_REQUEST', message: 'Debe quedar al menos un owner activo.' });
+          if (owners === 0) throw new ActionError({ code: 'BAD_REQUEST', message: 'Debe quedar al menos una cuenta principal activa.' });
         }
       }
       await db.update(schema.user).set({ disabled, updatedAt: new Date() }).where(eq(schema.user.id, userId));
@@ -101,6 +104,12 @@ export const server = {
         await forgetTrustedDevices(userId);
       }
       await audit({ userId: me.id, action: disabled ? 'user.disable' : 'user.enable', entity: 'user', entityId: userId, ip: ipOf(ctx) });
+      const name = target?.name ?? 'Esa persona';
+      return {
+        message: disabled
+          ? `Cuenta de ${name} desactivada: se cerraron sus sesiones y ya no puede entrar al panel.`
+          : `Cuenta de ${name} reactivada: ya puede entrar al panel otra vez.`,
+      };
     },
   }),
 
@@ -153,6 +162,7 @@ export const server = {
       // Solo se pueden cerrar sesiones propias.
       await db.delete(schema.session).where(and(eq(schema.session.id, id), eq(schema.session.userId, me.id)));
       await audit({ userId: me.id, action: 'session.revoke', entity: 'session', entityId: id, ip: ipOf(ctx) });
+      return { message: 'Sesión cerrada: ese dispositivo tendrá que entrar de nuevo.' };
     },
   }),
 };

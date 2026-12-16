@@ -8,8 +8,6 @@ import { CatalogError, createProduct, markCatalogChanged, productInput, saveProd
 import { moveStock, OutOfStockError } from '../lib/inventory';
 import { ipOf, requireUser } from './shared';
 
-const price = z.coerce.number().int('Sin decimales').positive('Debe ser mayor a 0').max(100_000_000);
-
 export const catalog = {
   createProduct: defineAction({
     accept: 'form',
@@ -41,7 +39,7 @@ export const catalog = {
         });
       } catch (err) {
         if (err instanceof CatalogError) throw new ActionError({ code: 'BAD_REQUEST', message: err.message });
-        if (err instanceof OutOfStockError) throw new ActionError({ code: 'CONFLICT', message: 'El stock cambió mientras editabas (entró una venta). Recarga la página y vuelve a intentarlo.' });
+        if (err instanceof OutOfStockError) throw new ActionError({ code: 'CONFLICT', message: 'Las unidades cambiaron mientras editabas (entró una venta). Recarga la página y vuelve a intentarlo.' });
         throw err;
       }
     },
@@ -97,7 +95,7 @@ export const catalog = {
         throw new ActionError({ code: 'BAD_REQUEST', message: 'Escribe el precio de la caja.' });
       }
       const clash = await db.query.bundle.findFirst({ where: eq(schema.bundle.slug, input.slug) });
-      if (clash && clash.id !== input.id) throw new ActionError({ code: 'BAD_REQUEST', message: `El slug "${input.slug}" ya está en uso.` });
+      if (clash && clash.id !== input.id) throw new ActionError({ code: 'BAD_REQUEST', message: `La dirección en la web “${input.slug}” ya la usa otro combo. Escribe una distinta.` });
       const before = await db.query.bundle.findFirst({ where: eq(schema.bundle.id, input.id) });
       if (!before) throw new ActionError({ code: 'NOT_FOUND' });
       await db.transaction(async (tx) => {
@@ -143,14 +141,17 @@ export const catalog = {
       const me = requireUser(ctx, 'inventario');
       const v = await db.query.variant.findFirst({ where: eq(schema.variant.id, variantId) });
       if (!v || !v.trackStock) throw new ActionError({ code: 'NOT_FOUND', message: 'Esa variante no lleva inventario.' });
+      const product = await db.query.product.findFirst({ where: eq(schema.product.id, v.productId), columns: { name: true } });
+      // name y before: para que la pantalla diga qué producto cambió y cuánto había.
+      const name = `${product?.name ?? 'Producto'} (${v.name})`;
       const delta = mode === 'restock' ? quantity : mode === 'shrink' ? -quantity : quantity - v.stock;
-      if (delta === 0) return { stock: v.stock };
+      if (delta === 0) return { stock: v.stock, before: v.stock, name };
       try {
         const stock = await moveStock(db, { variantId, delta, reason: mode === 'set' ? 'adjust' : mode, note, userId: me.id });
         await audit({ userId: me.id, action: 'stock.adjust', entity: 'variant', entityId: variantId, before: { stock: v.stock }, after: { stock, note }, ip: ipOf(ctx) });
-        return { stock };
+        return { stock, before: v.stock, name };
       } catch (err) {
-        if (err instanceof OutOfStockError) throw new ActionError({ code: 'BAD_REQUEST', message: `Solo hay ${v.stock} disponibles.` });
+        if (err instanceof OutOfStockError) throw new ActionError({ code: 'BAD_REQUEST', message: `Solo hay ${v.stock} disponibles de ${name}: no se pueden restar ${quantity}.` });
         throw err;
       }
     },

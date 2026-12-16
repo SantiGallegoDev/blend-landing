@@ -8,7 +8,7 @@ import { clientIp } from '../../../../../lib/ip';
 import { adminMediaUrl } from '../../../../../lib/media';
 import { isUuid } from '../../../../../lib/params';
 import { deleteFile } from '../../../../../lib/storage';
-import { MAX_IMAGE_BYTES, storeImage } from '../../../../../lib/uploads';
+import { MAX_IMAGE_BYTES, STORAGE_FAILED, UploadError, storeImage } from '../../../../../lib/uploads';
 
 async function load(id?: string) {
   return isUuid(id) ? db.query.bundle.findFirst({ where: eq(schema.bundle.id, id) }) : undefined;
@@ -34,7 +34,9 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
     await audit({ userId: user.id, action: 'bundle.image_upload', entity: 'bundle', entityId: b.id, ip: clientIp(request) });
     return Response.json({ url: adminMediaUrl(stored.key), width: stored.width, height: stored.height });
   } catch (err) {
-    return Response.json({ error: err instanceof Error ? err.message : 'No se pudo procesar la foto.' }, { status: 400 });
+    if (err instanceof UploadError) return Response.json({ error: `La foto ${err.message}` }, { status: 400 });
+    console.error('[fotos] no se pudo guardar la foto del combo', err);
+    return Response.json({ error: STORAGE_FAILED }, { status: 500 });
   }
 };
 

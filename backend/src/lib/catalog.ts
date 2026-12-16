@@ -1,6 +1,6 @@
 // Reglas del catálogo: validación y guardado de productos, combos y zonas desde el panel.
 import { z } from 'astro/zod';
-import { and, eq, inArray, notInArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, notInArray, sql } from 'drizzle-orm';
 import { db, schema } from '../db';
 import { imageRoles } from '../db/schema';
 import { moveStock } from './inventory';
@@ -23,7 +23,7 @@ const optionalText = (max: number) =>
 
 const hex = z
   .string()
-  .regex(/^#[0-9A-Fa-f]{6}$/, 'Color en formato #RRGGBB')
+  .regex(/^#[0-9A-Fa-f]{6}$/, 'El color no se entiende. Elígelo tocando el cuadro de color, o escríbelo como # y seis letras o números (ej. #CBA781).')
   .nullable()
   .optional()
   .or(z.literal('').transform(() => null));
@@ -32,9 +32,9 @@ export const slugSchema = z
   .string()
   .trim()
   .toLowerCase()
-  .min(2, 'El slug debe tener al menos 2 caracteres')
+  .min(2, 'La dirección en la web debe tener al menos 2 letras')
   .max(60)
-  .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'Solo minúsculas, números y guiones (ej. pink-cloud)');
+  .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'La dirección en la web solo lleva minúsculas, números y guiones, sin espacios ni tildes (ej. pink-cloud)');
 
 export const variantInput = z.object({
   id: z.uuid().optional(),
@@ -88,6 +88,9 @@ export const productInput = z.object({
   coverInk: hex,
   variants: z.array(variantInput).min(1, 'El producto necesita al menos una variante con precio').max(20),
   images: z.array(imageInput).max(40),
+  // Fotos que la persona quitó en el editor. Solo esas se borran: una foto que no venga en `images`
+  // (porque se subió desde otra pestaña, o la subida respondió tarde) se conserva.
+  removedImages: z.array(z.uuid()).max(40).default([]),
 });
 
 export type ProductInput = z.infer<typeof productInput>;
@@ -108,14 +111,14 @@ export async function saveProduct(input: ProductInput, userId: string) {
   const clash = await db.query.product.findFirst({
     where: and(eq(schema.product.slug, input.slug), sql`${schema.product.id} <> ${input.id}`),
   });
-  if (clash) throw new CatalogError(`El slug "${input.slug}" ya lo usa ${clash.name}.`);
+  if (clash) throw new CatalogError(`La dirección en la web “${input.slug}” ya la usa ${clash.name}. Escribe una distinta.`);
 
   if (input.status === 'active') {
     const hasActiveVariant = input.variants.some((v) => v.active);
     if (!hasActiveVariant) throw new CatalogError('Para publicarlo necesita al menos una variante activa.');
     if (current.type === 'ebook' && !current.fileKey) throw new CatalogError('Sube el PDF del e-book antes de publicarlo.');
     if (current.type === 'drink' && !input.images.some((i) => i.role === 'card')) {
-      throw new CatalogError('Para publicar la bebida marca una foto con el rol "Tarjeta".');
+      throw new CatalogError('Para publicar la bebida necesita una foto marcada como “Tarjeta” (es la que sale en el catálogo).');
     }
   }
 
@@ -182,18 +185,30 @@ export async function saveProduct(input: ProductInput, userId: string) {
       }
     }
 
-    // Fotos: metadatos y orden. Las nuevas ya se crearon al subirlas; las que no vienen se borran.
+    // Fotos: metadatos y orden. Las nuevas ya se crearon al subirlas. Solo se borran las que la persona
+    // quitó a propósito; las que no vienen en la lista se conservan y quedan al final.
     const imageIds = input.images.map((i) => i.id);
-    const dropped = await tx
-      .delete(schema.productImage)
-      .where(and(eq(schema.productImage.productId, input.id), imageIds.length ? notInArray(schema.productImage.id, imageIds) : undefined))
-      .returning({ key: schema.productImage.key });
-    removedKeys.push(...dropped.map((d) => d.key));
+    const toRemove = input.removedImages.filter((id) => !imageIds.includes(id));
+    if (toRemove.length) {
+      const dropped = await tx
+        .delete(schema.productImage)
+        .where(and(eq(schema.productImage.productId, input.id), inArray(schema.productImage.id, toRemove)))
+        .returning({ key: schema.productImage.key });
+      removedKeys.push(...dropped.map((d) => d.key));
+    }
     for (const [i, img] of input.images.entries()) {
       await tx
         .update(schema.productImage)
         .set({ role: img.role, alt: img.alt, focus: img.focus, fit: img.fit, sortOrder: i })
         .where(and(eq(schema.productImage.id, img.id), eq(schema.productImage.productId, input.id)));
+    }
+    const unlisted = await tx
+      .select({ id: schema.productImage.id })
+      .from(schema.productImage)
+      .where(and(eq(schema.productImage.productId, input.id), imageIds.length ? notInArray(schema.productImage.id, imageIds) : undefined))
+      .orderBy(asc(schema.productImage.sortOrder));
+    for (const [i, img] of unlisted.entries()) {
+      await tx.update(schema.productImage).set({ sortOrder: input.images.length + i }).where(eq(schema.productImage.id, img.id));
     }
   });
 

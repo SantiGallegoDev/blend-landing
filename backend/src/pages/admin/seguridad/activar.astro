@@ -1,7 +1,7 @@
 ---
 import AdminLayout from '../../../layouts/AdminLayout.astro';
 
-// Sin 2FA no se ve nada del panel: el middleware trae aquí a toda sesión que no lo tenga.
+// Sin verificación en dos pasos no se ve nada del panel: el middleware trae aquí a toda sesión que no la tenga.
 const user = Astro.locals.user;
 if (user?.twoFactorEnabled) return Astro.redirect('/admin');
 ---
@@ -66,7 +66,7 @@ if (user?.twoFactorEnabled) return Astro.redirect('/admin');
 
 <style>
   .stack-tight { display: grid; gap: 4px; }
-  .steps-nav { display: flex; gap: 6px; margin: 0; padding: 0; list-style: none; counter-reset: paso; }
+  .steps-nav { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; counter-reset: paso; }
   .steps-nav li {
     flex: 1;
     padding: 6px 8px;
@@ -80,10 +80,10 @@ if (user?.twoFactorEnabled) return Astro.redirect('/admin');
   .steps-nav li::before { content: counter(paso) '. '; }
   .steps-nav li[aria-current='step'] { background: var(--ink); color: var(--warm); }
   .steps-nav li.done { color: var(--ok); }
-  .qr { width: 200px; justify-self: center; }
+  .qr { width: 200px; max-width: 100%; justify-self: center; }
   .qr :global(svg) { display: block; width: 100%; height: auto; }
   .secret { display: block; margin-top: 8px; word-break: break-all; padding: 8px; background: var(--cream); border-radius: 8px; }
-  .codes { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 24px; margin: 0; padding: 12px 12px 12px 32px; background: var(--cream); border-radius: 10px; }
+  .codes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); overflow-wrap: anywhere; gap: 6px 24px; margin: 0; padding: 12px 12px 12px 32px; background: var(--cream); border-radius: 10px; }
 </style>
 
 <script>

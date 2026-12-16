@@ -125,7 +125,7 @@ ${button(l.url, 'Descargar PDF')}
     )
     .join('');
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-top:1px solid ${C.line};">${rows}</table>
-<p style="margin:12px 0 0;font-family:${SANS};font-size:13px;line-height:1.6;color:${C.muted};">Cada enlace sirve para ${limit} descargas durante ${days} días. Guarda el PDF en tu teléfono o computador; si se te vence, escríbenos y te mandamos uno nuevo.</p>`;
+<p style="margin:12px 0 0;font-family:${SANS};font-size:13px;line-height:1.6;color:${C.muted};">Cada enlace te deja descargar el PDF hasta ${limit} veces y funciona durante ${days} días. Guárdalo en tu celular o computador apenas lo descargues. Si el enlace se vence o se acaban las descargas, escríbenos por WhatsApp al ${BRAND.whatsappDisplay} y te mandamos uno nuevo.</p>`;
 }
 
 const firstName = (name: string) => name.trim().split(/\s+/)[0];
@@ -161,7 +161,7 @@ export function orderPaidEmail(o: OrderView, list: EmailItem[], links: { name: s
     ? 'Recibimos tu pago. Aquí abajo están tus enlaces de descarga.'
     : o.hasDigital
       ? 'Recibimos tu pago. Abajo tienes tus e-books para descargar, y ya estamos preparando tus bebidas.'
-      : 'Recibimos tu pago y ya estamos preparando tus bebidas. Te escribimos por WhatsApp para coordinar la entrega.';
+      : 'Recibimos tu pago y ya estamos preparando tus bebidas. Te escribimos por WhatsApp para acordar la hora de entrega.';
 
   const body = [
     links.length ? section(links.length > 1 ? 'Tus e-books' : 'Tu e-book', downloads(links, dl.limit, dl.days)) : '',
@@ -172,15 +172,15 @@ export function orderPaidEmail(o: OrderView, list: EmailItem[], links: { name: s
           box(
             `<strong style="font-family:${SERIF};font-size:17px;font-weight:normal;">${esc(o.address)}</strong><br>${esc(o.city)}, Quindío` +
               (o.deliveryNotes ? `<br><span style="color:${C.muted};">${esc(o.deliveryNotes)}</span>` : '') +
-              `<br><br><span style="color:${C.muted};">Te escribimos al ${esc(o.phone)} para acordar la hora. Al recibirlas, guárdalas en la nevera.</span>`,
+              `<br><br><span style="color:${C.muted};">Te escribimos por WhatsApp al ${esc(o.phone)} para acordar la hora. Ten el celular a la mano. Al recibirlas, guárdalas en la nevera.</span>`,
           ),
         )
       : '',
-    `<p style="margin:28px 0 0;font-family:${SANS};font-size:14px;line-height:1.6;color:${C.muted};">¿Alguna duda? Responde este correo o escríbenos por <a href="https://wa.me/${BRAND.whatsapp}" style="color:${C.ink};">WhatsApp</a>.</p>`,
+    `<p style="margin:28px 0 0;font-family:${SANS};font-size:14px;line-height:1.6;color:${C.muted};">¿Alguna duda? Escríbenos por <a href="https://wa.me/${BRAND.whatsapp}" style="color:${C.ink};">WhatsApp al ${BRAND.whatsappDisplay}</a>.</p>`,
   ].join('');
 
   return {
-    subject: onlyDigital ? `Tus e-books de Blend · pedido ${o.number}` : `Pedido ${o.number} confirmado`,
+    subject: onlyDigital ? `Blend: tus e-books del pedido ${o.number}` : `Blend: tu pedido ${o.number} está confirmado`,
     html: layout({
       preheader: onlyDigital ? 'Tus enlaces de descarga están adentro.' : `Recibimos tu pago de ${formatCOP(o.total)}.`,
       eyebrow: onlyDigital ? 'Blend Digital' : 'Pago confirmado',
@@ -193,15 +193,15 @@ export function orderPaidEmail(o: OrderView, list: EmailItem[], links: { name: s
       `Hola ${name},`,
       '',
       intro,
-      ...(links.length ? ['', `Tus e-books (${dl.limit} descargas durante ${dl.days} días):`, ...links.map((l) => `${l.name}: ${l.url}`)] : []),
+      ...(links.length ? ['', `Tus e-books (cada enlace sirve hasta ${dl.limit} veces, durante ${dl.days} días):`, ...links.map((l) => `${l.name}: ${l.url}`)] : []),
       '',
       `Pedido ${o.number}`,
       textItems(list),
       ...(o.hasPhysical ? [`Domicilio ${o.city}: ${o.deliveryFee ? formatCOP(o.deliveryFee) : 'gratis'}`] : []),
       `Total: ${formatCOP(o.total)}`,
-      ...(o.hasPhysical ? ['', `Entrega: ${o.address}, ${o.city} (Quindío).`, `Te escribimos al ${o.phone} para acordar la hora.`] : []),
+      ...(o.hasPhysical ? ['', `Entrega: ${o.address}, ${o.city} (Quindío).`, `Te escribimos por WhatsApp al ${o.phone} para acordar la hora. Ten el celular a la mano.`] : []),
       '',
-      '¿Dudas? Responde este correo o escríbenos por WhatsApp.',
+      `¿Dudas? Escríbenos por WhatsApp al ${BRAND.whatsappDisplay}.`,
       textFooter,
     ].join('\n'),
   };
@@ -211,7 +211,7 @@ export function orderPaidEmail(o: OrderView, list: EmailItem[], links: { name: s
 export function ebookLinksEmail(o: Pick<OrderView, 'number' | 'customerName'>, links: { name: string; url: string }[], dl: { limit: number; days: number }): Rendered {
   const name = firstName(o.customerName);
   return {
-    subject: `Tus enlaces de descarga · pedido ${o.number}`,
+    subject: `Blend: nuevos enlaces de descarga, pedido ${o.number}`,
     html: layout({
       preheader: 'Enlaces nuevos para descargar tus e-books.',
       eyebrow: 'Blend Digital',
@@ -220,7 +220,7 @@ export function ebookLinksEmail(o: Pick<OrderView, 'number' | 'customerName'>, l
       body: section(links.length > 1 ? 'Tus e-books' : 'Tu e-book', downloads(links, dl.limit, dl.days)),
       note: `Recibes este correo por tu pedido ${esc(o.number)} en ${esc(BRAND.siteLabel)}.`,
     }),
-    text: [`Hola ${name},`, '', 'Te enviamos enlaces nuevos (los anteriores ya no funcionan):', '', ...links.map((l) => `${l.name}: ${l.url}`), '', `Cada enlace sirve ${dl.limit} descargas durante ${dl.days} días.`, textFooter].join('\n'),
+    text: [`Hola ${name},`, '', 'Te enviamos enlaces nuevos (los anteriores ya no funcionan):', '', ...links.map((l) => `${l.name}: ${l.url}`), '', `Cada enlace sirve hasta ${dl.limit} veces, durante ${dl.days} días. Si se vence, escríbenos por WhatsApp al ${BRAND.whatsappDisplay}.`, textFooter].join('\n'),
   };
 }
 
@@ -259,6 +259,45 @@ export function teamOrderPaidEmail(o: OrderView, list: EmailItem[], panelUrl: st
   };
 }
 
+// 3b. Aviso interno: un pedido ya cobrado quedó en revisión. Dice qué pasó y qué hacer, en palabras sencillas.
+export function teamOrderAttentionEmail(o: OrderView, list: EmailItem[], d: { reason: string; advice: string; panelUrl: string }): Rendered {
+  const wa = `https://wa.me/${o.phone.replace(/\D/g, '').replace(/^(?!57)(\d{10})$/, '57$1')}`;
+  const customer = box(
+    `<strong style="font-family:${SERIF};font-size:18px;font-weight:normal;">${esc(o.customerName)}</strong><br>` +
+      `<a href="${wa}" style="color:${C.ink};">${esc(o.phone)} · WhatsApp</a><br>` +
+      `<a href="mailto:${esc(o.email)}" style="color:${C.ink};">${esc(o.email)}</a>`,
+  );
+  return {
+    subject: `Pedido ${o.number} en revisión · ${formatCOP(o.total)} ya cobrados`,
+    html: layout({
+      preheader: d.reason,
+      eyebrow: 'Pedido en revisión',
+      title: `${esc(o.number)} necesita que lo revises`,
+      intro: `El cliente ya pagó ${formatCOP(o.total)}, pero el pedido no quedó confirmado.`,
+      body: [
+        box(`<strong>Qué pasó:</strong> ${esc(d.reason)}<br><br><strong>Qué hacer:</strong> ${esc(d.advice)}`, 'warn'),
+        `<div style="margin-top:24px;">${button(d.panelUrl, 'Abrir el pedido en el panel')}</div>`,
+        section('Cliente', customer),
+        section('Productos', items(list) + totals({ ...o, physical: o.hasPhysical })),
+      ].join(''),
+      note: 'Aviso interno del panel de Blend. El cliente no recibe este correo.',
+    }),
+    text: [
+      `Pedido ${o.number} en revisión · ${formatCOP(o.total)} ya cobrados`,
+      '',
+      `Qué pasó: ${d.reason}`,
+      `Qué hacer: ${d.advice}`,
+      '',
+      `${o.customerName} · ${o.phone} · ${o.email}`,
+      '',
+      textItems(list),
+      `Total: ${formatCOP(o.total)}`,
+      '',
+      `Panel: ${d.panelUrl}`,
+    ].join('\n'),
+  };
+}
+
 // 4. Invitación al panel.
 export function invitationEmail(i: { inviterName: string; roleLabel: string; url: string; hours: number }): Rendered {
   return {
@@ -267,14 +306,14 @@ export function invitationEmail(i: { inviterName: string; roleLabel: string; url
       preheader: `${i.inviterName} te dio acceso al panel de administración.`,
       eyebrow: 'Panel de Blend',
       title: 'Te damos la bienvenida al equipo.',
-      intro: `${esc(i.inviterName)} te invitó al panel de administración de Blend con el rol <strong style="color:${C.ink};">${esc(i.roleLabel)}</strong>.`,
+      intro: `${esc(i.inviterName)} te invitó al panel de administración de Blend con este acceso: <strong style="color:${C.ink};">${esc(i.roleLabel)}</strong>.`,
       body:
         button(i.url, 'Crear mi cuenta') +
         `<p style="margin:16px 0 24px;font-family:${SANS};font-size:13px;line-height:1.6;color:${C.muted};">El enlace vence en ${i.hours} horas y sirve una sola vez.</p>` +
         box(`<strong>Antes de empezar:</strong> ten a mano una app autenticadora en tu teléfono (Google Authenticator, Microsoft Authenticator o 1Password). El panel te pedirá activar la verificación en dos pasos.`),
       note: 'Si no esperabas esta invitación, ignora este correo: sin el enlace nadie puede crear la cuenta.',
     }),
-    text: [`${i.inviterName} te invitó al panel de Blend con el rol "${i.roleLabel}".`, '', `Crea tu cuenta (vence en ${i.hours} horas, un solo uso):`, i.url, '', 'Ten a mano una app autenticadora: el panel te pedirá activar la verificación en dos pasos.', '', 'Si no esperabas esta invitación, ignora este correo.', textFooter].join('\n'),
+    text: [`${i.inviterName} te invitó al panel de Blend con este acceso: ${i.roleLabel}.`, '', `Crea tu cuenta (vence en ${i.hours} horas, un solo uso):`, i.url, '', 'Ten a mano una app autenticadora: el panel te pedirá activar la verificación en dos pasos.', '', 'Si no esperabas esta invitación, ignora este correo.', textFooter].join('\n'),
   };
 }
 
@@ -295,10 +334,10 @@ export function newDeviceEmail(d: { name: string; device: string; ip: string; wh
             `<tr><td style="color:${C.muted};padding-right:18px;">Fecha</td><td>${esc(d.when)}</td></tr></table>`,
         ) +
         `<div style="margin-top:24px;">` +
-        box(`<strong>¿No fuiste tú?</strong> Entra a tu cuenta, cambia la contraseña (eso cierra las demás sesiones) y avisa al dueño del panel.`, 'warn') +
+        box(`<strong>¿No fuiste tú?</strong> Entra a tu cuenta, cambia la contraseña (eso cierra las demás sesiones) y avisa a quien tiene la cuenta principal del panel.`, 'warn') +
         `</div><div style="margin-top:24px;">${button(d.accountUrl, 'Revisar mi cuenta')}</div>`,
       note: 'Este aviso de seguridad se envía siempre que alguien entra al panel desde un dispositivo nuevo.',
     }),
-    text: [`Hola ${firstName(d.name)},`, '', 'Se inició sesión en tu cuenta del panel de Blend desde un dispositivo nuevo.', `Dispositivo: ${d.device}`, `IP: ${d.ip}`, `Fecha: ${d.when}`, '', `Si no fuiste tú, cambia tu contraseña en ${d.accountUrl} y avisa al dueño del panel.`, textFooter].join('\n'),
+    text: [`Hola ${firstName(d.name)},`, '', 'Se inició sesión en tu cuenta del panel de Blend desde un dispositivo nuevo.', `Dispositivo: ${d.device}`, `IP: ${d.ip}`, `Fecha: ${d.when}`, '', `Si no fuiste tú, cambia tu contraseña en ${d.accountUrl} y avisa a quien tiene la cuenta principal del panel.`, textFooter].join('\n'),
   };
 }

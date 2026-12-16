@@ -47,6 +47,15 @@ const accountRow = (page: Page, email: string) => section(page, 'Cuentas').locat
 const pendingRow = (page: Page, email: string) => section(page, 'Invitaciones pendientes').locator('tbody tr').filter({ hasText: email });
 const menu = (page: Page, label: string) => page.locator('aside.sidebar nav').getByRole('link', { name: new RegExp(`^${label}`) });
 const invitationOf = async (email: string) => (await sql<any[]>`select * from invitation where email = ${email} order by created_at desc`)[0];
+const done = (page: Page) => page.locator('main > .alert-ok');
+// Lo que afecta a otra persona (anular, cambiar el rol, desactivar) pide confirmación: la acepta y devuelve la pregunta.
+const confirming = (page: Page) =>
+  new Promise<string>((resolveQuestion) =>
+    page.once('dialog', (d) => {
+      resolveQuestion(d.message());
+      void d.accept();
+    }),
+  );
 
 async function invite(page: Page, email: string, role: 'owner' | 'admin' | 'operador') {
   await page.goto('/admin/usuarios');
@@ -64,12 +73,12 @@ test.describe('invitaciones', () => {
     const mark = await auditMark();
     await invite(page, email, 'admin');
     await expect(page.locator('.alert-ok')).toHaveText(`Invitación enviada a ${email}.`);
-    await expect(pendingRow(page, email)).toContainText('Admin');
+    await expect(pendingRow(page, email)).toContainText('Administración');
     await expect(accountRow(page, email)).toHaveCount(0);
     expect(await auditSince(mark, 'invitation.create')).toMatchObject([{ user_id: (await ownerRow()).id, after: { email, role: 'admin' } }]);
 
     const mail = await waitForEmail({ to: email, subject: 'Te invitaron al panel de Blend' });
-    expect(mail.text).toContain(`${OWNER.name} te invitó al panel de Blend con el rol "Admin".`);
+    expect(mail.text).toContain(`${OWNER.name} te invitó al panel de Blend con este acceso: Administración.`);
     const link = linksIn(mail.text).find((l) => l.includes('/admin/invitacion/'))!;
     expect(link.startsWith(`${ADMIN_ORIGIN}/admin/invitacion/`)).toBe(true);
     // En la base solo queda la huella del enlace, nunca el enlace.
@@ -79,7 +88,7 @@ test.describe('invitaciones', () => {
     const guest = await pageAs(browser, NO_SESSION, { ip: randomIp() });
     await guest.goto(link);
     await expect(guest.getByRole('heading', { level: 1 })).toHaveText('Crea tu cuenta');
-    await expect(guest.getByText(`Para ${email} · rol admin`)).toBeVisible();
+    await expect(guest.getByText(`Para ${email} · tu acceso será «Administración»: productos, pedidos, inventario y reembolsos.`)).toBeVisible();
     await guest.getByLabel('Tu nombre').fill('Inés Invitada');
     await guest.getByLabel('Contraseña (mínimo 12 caracteres)').fill(STAFF_PASSWORD);
     await guest.getByLabel('Repite la contraseña').fill(STAFF_PASSWORD);
@@ -93,7 +102,7 @@ test.describe('invitaciones', () => {
     const { secret, backupCodes } = await activateTwoFactor(guest, STAFF_PASSWORD);
     expect(backupCodes).toHaveLength(10);
     await expect(guest.locator('aside.sidebar .me-text')).toContainText('Inés Invitada');
-    await expect(guest.locator('aside.sidebar .me-text')).toContainText('Admin · Mi cuenta');
+    await expect(guest.locator('aside.sidebar .me-text')).toContainText('Administración · Mi cuenta');
     await expect(menu(guest, 'Productos')).toBeVisible();
     await expect(menu(guest, 'Usuarios')).toHaveCount(0);
     expect((await db.userByEmail(email))!.two_factor_enabled).toBe(true);
@@ -109,10 +118,10 @@ test.describe('invitaciones', () => {
     await expect(guest).toHaveURL(/\/admin\/?$/);
     await guest.context().close();
 
-    // El owner ya la ve entre las cuentas, con 2FA, y la invitación dejó de estar pendiente.
+    // La cuenta principal ya la ve entre las cuentas, con la verificación en dos pasos, y la invitación dejó de estar pendiente.
     await page.goto('/admin/usuarios');
     await expect(accountRow(page, email)).toContainText('Inés Invitada');
-    await expect(accountRow(page, email).locator('.badge-ok')).toHaveText('2FA');
+    await expect(accountRow(page, email).locator('.badge-ok')).toHaveText('Dos pasos activa');
     await expect(accountRow(page, email)).toContainText('Activa');
     await expect(pendingRow(page, email)).toHaveCount(0);
   });
@@ -137,7 +146,10 @@ test.describe('invitaciones', () => {
     const first = await seedInvitation(revoked, 'operador');
     const mark = await auditMark();
     await page.goto('/admin/usuarios');
-    await pendingRow(page, revoked).getByRole('button', { name: 'Revocar' }).click();
+    const asked = confirming(page);
+    await pendingRow(page, revoked).getByRole('button', { name: 'Anular invitación' }).click();
+    expect(await asked).toBe(`¿Anular la invitación de ${revoked}? El enlace que recibió dejará de servir.`);
+    await expect(done(page)).toHaveText(`Invitación de ${revoked} anulada: el enlace que recibió ya no sirve.`);
     await expect(pendingRow(page, revoked)).toHaveCount(0);
     expect(await auditSince(mark, 'invitation.revoke')).toMatchObject([{ entity_id: first.id, user_id: (await ownerRow()).id }]);
     await expectInvalid(first.url);
@@ -162,12 +174,12 @@ test.describe('invitaciones', () => {
     await invite(page, twice, 'admin');
     await expect(page.locator('.alert-ok')).toHaveText(`Invitación enviada a ${twice}.`);
     await expect(pendingRow(page, twice)).toHaveCount(1);
-    await expect(pendingRow(page, twice)).toContainText('Admin');
+    await expect(pendingRow(page, twice)).toContainText('Administración');
     await expect.poll(async () => invitationLink(twice)).not.toBe(linkA);
     const linkB = await invitationLink(twice);
     await expectInvalid(linkA);
     await guest.goto(linkB);
-    await expect(guest.getByText(`Para ${twice} · rol admin`)).toBeVisible();
+    await expect(guest.getByText(`Para ${twice} · tu acceso será «Administración»`)).toBeVisible();
     // Un enlace inventado tampoco sirve.
     await expectInvalid(`${ADMIN_ORIGIN}/admin/invitacion/${'x'.repeat(43)}`);
 
@@ -239,7 +251,11 @@ test.describe('cuentas', () => {
     const mark = await auditMark();
     await page.goto('/admin/usuarios');
     await accountRow(page, ada.email).getByLabel('Rol de Ada Cambiante').selectOption('operador');
+    const asked = confirming(page);
     await accountRow(page, ada.email).getByRole('button', { name: 'Guardar' }).click();
+    // Antes de cambiarlo pregunta, y dice con palabras qué va a poder usar esa persona.
+    expect(await asked).toBe('¿Cambiar el rol de Ada Cambiante a «Ayudante»? Podrá usar pedidos y entregas.');
+    await expect(done(page)).toHaveText('Ada Cambiante ahora tiene el rol «Ayudante»: puede usar pedidos y entregas.');
     await expect(accountRow(page, ada.email).getByLabel('Rol de Ada Cambiante')).toHaveValue('operador');
     expect((await db.userByEmail(ada.email))!.role).toBe('operador');
     expect(await auditSince(mark, 'user.role')).toMatchObject([{ user_id: (await ownerRow()).id, entity_id: ada.id, before: { role: 'admin' }, after: { role: 'operador' } }]);
@@ -247,14 +263,20 @@ test.describe('cuentas', () => {
     // Sin cerrar sesión ya no puede entrar a productos ni ve el menú.
     const denied = await hers.goto('/admin/productos');
     expect(denied!.status()).toBe(403);
-    await expect(hers.getByText('No tienes permiso para ver esta página.')).toBeVisible();
+    // La página de "sin permiso" conserva el menú, dice por qué y ofrece volver.
+    await expect(hers.getByRole('heading', { level: 1 })).toHaveText('No tienes permiso para ver esta página');
+    await expect(hers.locator('main')).toContainText('Tu cuenta es de tipo «Ayudante» y esta parte del panel no está incluida.');
+    await expect(hers.locator('main').getByRole('link', { name: 'Volver al inicio' })).toHaveAttribute('href', '/admin');
+    await expect(menu(hers, 'Pedidos')).toBeVisible();
     await hers.goto('/admin');
     await expect(menu(hers, 'Pedidos')).toBeVisible();
     await expect(menu(hers, 'Productos')).toHaveCount(0);
 
     // Subirla a owner le abre la gestión de usuarios.
     await accountRow(page, ada.email).getByLabel('Rol de Ada Cambiante').selectOption('owner');
+    const askedAgain = confirming(page);
     await accountRow(page, ada.email).getByRole('button', { name: 'Guardar' }).click();
+    expect(await askedAgain).toBe('¿Cambiar el rol de Ada Cambiante a «Cuenta principal»? Podrá usar todo, incluidos los usuarios.');
     await expect(accountRow(page, ada.email).getByLabel('Rol de Ada Cambiante')).toHaveValue('owner');
     await hers.goto('/admin/usuarios');
     await expect(hers.getByRole('heading', { level: 1 })).toHaveText('Usuarios');
@@ -271,7 +293,10 @@ test.describe('cuentas', () => {
 
     const mark = await auditMark();
     await page.goto('/admin/usuarios');
+    const asked = confirming(page);
     await accountRow(page, oscar.email).getByRole('button', { name: 'Desactivar' }).click();
+    expect(await asked).toBe('¿Desactivar la cuenta de Óscar Saliente? Se cierran sus sesiones y no podrá entrar hasta que la reactives.');
+    await expect(done(page)).toHaveText('Cuenta de Óscar Saliente desactivada: se cerraron sus sesiones y ya no puede entrar al panel.');
     await expect(accountRow(page, oscar.email).locator('.badge-bad')).toHaveText('Desactivada');
     await expect(accountRow(page, oscar.email).getByRole('button', { name: 'Reactivar' })).toBeVisible();
     expect(await db.userByEmail(oscar.email)).toMatchObject({ disabled: true });
@@ -293,7 +318,10 @@ test.describe('cuentas', () => {
     await expect(his).toHaveURL(/\/admin\/login/);
     expect(await sql`select 1 from session where user_id = ${oscar.id}`).toHaveLength(0);
 
+    const askedBack = confirming(page);
     await accountRow(page, oscar.email).getByRole('button', { name: 'Reactivar' }).click();
+    expect(await askedBack).toBe('¿Reactivar la cuenta de Óscar Saliente? Podrá volver a entrar al panel.');
+    await expect(done(page)).toContainText('Cuenta de Óscar Saliente reactivada');
     await expect(accountRow(page, oscar.email)).toContainText('Activa');
     await expect(accountRow(page, oscar.email).getByRole('button', { name: 'Desactivar' })).toBeVisible();
     expect(await auditSince(mark, 'user.enable')).toMatchObject([{ entity_id: oscar.id }]);
@@ -309,7 +337,7 @@ test.describe('cuentas', () => {
     await page.goto('/admin/usuarios');
     const mine = accountRow(page, OWNER.email);
     await expect(mine).toContainText('(tú)');
-    await expect(mine).toContainText('Owner');
+    await expect(mine).toContainText('Cuenta principal');
     await expect(mine.getByRole('combobox')).toHaveCount(0);
     await expect(mine.getByRole('button')).toHaveCount(0);
 
@@ -375,7 +403,7 @@ test.describe('permisos por rol', () => {
     await expect(menu(his, 'Pedidos')).toBeVisible();
     for (const hiddenLink of ['Productos', 'Inventario', 'Domicilio', 'Alertas', 'Usuarios', 'Actividad']) await expect(menu(his, hiddenLink), hiddenLink).toHaveCount(0);
     await expect(his.getByRole('button', { name: 'Publicar cambios' })).toHaveCount(0);
-    await expect(his.locator('aside.sidebar .me-text')).toContainText('Operador · Mi cuenta');
+    await expect(his.locator('aside.sidebar .me-text')).toContainText('Ayudante · Mi cuenta');
 
     const api = await panelApi({ state: oscar.state });
     for (const path of ['/admin', '/admin/pedidos', `/admin/pedidos/${order.id}`, '/admin/cuenta']) expect(await status(api, path), path).toBe(200);
@@ -450,7 +478,8 @@ test.describe('permisos por rol', () => {
     expect(await status(api, '/admin/usuarios')).toBe(403);
     const denied = await hers.goto('/admin/usuarios');
     expect(denied!.status()).toBe(403);
-    await expect(hers.getByText('No tienes permiso para ver esta página.')).toBeVisible();
+    await expect(hers.getByRole('heading', { level: 1 })).toHaveText('No tienes permiso para ver esta página');
+    await expect(hers.locator('main')).toContainText('Tu cuenta es de tipo «Administración» y esta parte del panel no está incluida.');
 
     const before = await fingerprint();
     for (const [name, input] of [

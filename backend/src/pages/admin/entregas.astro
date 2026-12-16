@@ -1,11 +1,12 @@
 ---
 import { actions, isInputError } from 'astro:actions';
+import PublishNow from '../../components/PublishNow.astro';
 import AdminLayout from '../../layouts/AdminLayout.astro';
 import { getDelivery, QUINDIO } from '../../lib/delivery';
 import { requirePermission } from '../../lib/guard';
 import { formatCOP } from '../../lib/format';
 
-const denied = requirePermission(Astro, 'productos');
+const denied = await requirePermission(Astro, 'productos');
 if (denied) return denied;
 
 const result = Astro.getActionResult(actions.catalog.saveDelivery);
@@ -13,13 +14,14 @@ const delivery = await getDelivery();
 const errorMsg = result?.error && (isInputError(result.error) ? result.error.issues.map((i) => i.message).join(' · ') : result.error.message);
 const saved = result && !result.error;
 ---
-<AdminLayout title="Entregas">
+<AdminLayout title="Domicilio">
   <div>
     <h1>Domicilio</h1>
     <p class="muted">Una tarifa fija para cualquier entrega en el Quindío. Los e-books no llevan domicilio.</p>
   </div>
-  {errorMsg && <p class="alert alert-bad">{errorMsg}</p>}
-  {saved && <p class="alert alert-ok">Guardado. Usa “Publicar en la web” para que la web lo muestre.</p>}
+  {errorMsg && <p class="alert alert-bad" role="alert">{errorMsg}</p>}
+  {saved && <p class="alert alert-ok" role="status">Guardado.</p>}
+  {saved && <PublishNow back="/admin/entregas" />}
   {delivery.fee === null && <p class="alert alert-warn">El domicilio no tiene precio todavía: hasta que lo pongas, las bebidas no se pueden pagar en línea.</p>}
 
   <form method="post" action={actions.catalog.saveDelivery} class="card stack narrow">
@@ -47,6 +49,7 @@ const saved = result && !result.error;
     </label>
 
     <button class="btn btn-solid">Guardar</button>
+    <p class="small muted">Después de guardar, usa “Publicar cambios” para que la web lo muestre.</p>
   </form>
 </AdminLayout>
 
@@ -56,6 +59,7 @@ const saved = result && !result.error;
   fieldset { border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px 16px; margin: 0; display: grid; gap: 12px; }
   .label { font-size: 13px; font-weight: 500; padding: 0 4px; }
   .cities { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px 16px; }
-  .check { display: flex; gap: 8px; align-items: center; font-size: 14px; }
-  .check input { width: auto; }
+  .check { font-size: 14px; }
+  .narrow .btn { justify-self: start; }
+  @media (max-width: 760px) { .narrow .btn { justify-self: stretch; } .cities { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 </style>

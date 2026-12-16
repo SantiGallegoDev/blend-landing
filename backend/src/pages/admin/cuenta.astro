@@ -3,7 +3,7 @@ import { actions } from 'astro:actions';
 import { desc, eq } from 'drizzle-orm';
 import AdminLayout from '../../layouts/AdminLayout.astro';
 import { db, schema } from '../../db';
-import { auth } from '../../lib/auth';
+import { auth, REMEMBER_DAYS } from '../../lib/auth';
 import { deviceName, formatDate, roleLabel } from '../../lib/format';
 
 const me = Astro.locals.user!;
@@ -28,46 +28,47 @@ const passkeys = await db.query.passkey.findMany({
 
   <section class="card stack">
     <div>
-      <h2>Passkeys</h2>
-      <p class="small muted">Entra con la huella, el rostro o el PIN del dispositivo, sin contraseña ni código. Funcionan solo en este sitio, así que no se pueden usar en una página falsa.</p>
+      <h2>Entrar con huella o rostro</h2>
+      <p class="small muted">Activa este celular o computador para entrar con tu huella, tu rostro o el PIN del equipo, sin escribir la contraseña ni el código. Solo funciona en este sitio, así que no sirve en una página falsa.</p>
     </div>
     {passkeys.length > 0 ? (
       <ul class="list">
         {passkeys.map((p) => (
           <li>
             <div>
-              <div>{p.name || 'Passkey'}</div>
-              <div class="small muted">Creada {formatDate(p.createdAt)}{p.backedUp ? ' · sincronizada' : ''}</div>
+              <div>{p.name || 'Dispositivo sin nombre'}</div>
+              <div class="small muted">Activado {formatDate(p.createdAt)}{p.backedUp ? ' · guardado en tu cuenta de Google o Apple' : ''}</div>
             </div>
-            <button type="button" class="btn btn-sm btn-danger" data-delete-passkey={p.id}>Eliminar</button>
+            <button type="button" class="btn btn-sm btn-danger" data-delete-passkey={p.id}>Quitar</button>
           </li>
         ))}
       </ul>
-    ) : <p class="small">Aún no tienes passkeys.</p>}
+    ) : <p class="small">Todavía no has activado ningún dispositivo.</p>}
     <form id="add-passkey" class="row">
-      <input name="name" placeholder="Nombre (ej. Portátil, iPhone)" maxlength="40" aria-label="Nombre de la passkey" />
-      <button type="submit" class="btn btn-solid">Agregar passkey</button>
+      <input name="name" placeholder="Nombre (ej. Portátil, iPhone)" maxlength="40" aria-label="Nombre del dispositivo" />
+      <button type="submit" class="btn btn-solid">Activar en este dispositivo</button>
     </form>
-    <p class="small muted">Por seguridad, si entraste hace más de 10 minutos te pediremos volver a iniciar sesión antes de agregarla.</p>
+    <p class="small muted">Por seguridad, si entraste hace más de 10 minutos te pediremos volver a iniciar sesión antes de activarlo.</p>
   </section>
 
   <section class="card stack">
     <div>
       <h2>Sesiones abiertas</h2>
-      <p class="small muted">Cada sesión se cierra sola tras 30 minutos sin actividad y nunca dura más de 12 horas.</p>
+      <p class="small muted">Una sesión normal se cierra sola tras 30 minutos sin usar el panel y nunca dura más de 12 horas. Si al entrar marcaste “Recordar este navegador”, esa sesión dura {REMEMBER_DAYS} días.</p>
     </div>
-    {revoked?.error && <p class="alert alert-bad">{revoked.error.message}</p>}
+    {revoked?.error && <p class="alert alert-bad" role="alert">{revoked.error.message}</p>}
+    {revoked?.data && <p class="alert alert-ok" role="status">{revoked.data.message}</p>}
     <ul class="list">
       {sessions.map((s) => (
         <li>
           <div>
             <div>{deviceName(s.userAgent)}{s.id === current.id && <span class="badge badge-ok">Esta sesión</span>}</div>
-            <div class="small muted">IP {s.ipAddress || '—'} · iniciada {formatDate(s.createdAt)}</div>
+            <div class="small muted wrap-any">Iniciada {formatDate(s.createdAt)} · conexión {s.ipAddress || 'desconocida'}</div>
           </div>
           {s.id !== current.id && (
             <form method="post" action={actions.revokeSession}>
               <input type="hidden" name="id" value={s.id} />
-              <button class="btn btn-sm btn-danger">Cerrar</button>
+              <button class="btn btn-sm btn-danger">Cerrar esta sesión</button>
             </form>
           )}
         </li>
@@ -100,21 +101,30 @@ const passkeys = await db.query.passkey.findMany({
 
 <style>
   .list { list-style: none; margin: 0; padding: 0; display: grid; }
-  .list li { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 12px 0; border-top: 1px solid var(--line); }
+  .list li { display: flex; justify-content: space-between; align-items: center; gap: 12px 16px; padding: 12px 0; border-top: 1px solid var(--line); flex-wrap: wrap; }
+  .list li > div { min-width: 0; flex: 1 1 200px; }
   .list .badge { margin-left: 8px; }
   .narrow { max-width: 420px; }
-  .row input { flex: 1; min-width: 200px; }
+  .row input { flex: 1 1 200px; min-width: 0; }
   .codes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 24px; margin: 0; padding: 12px 12px 12px 32px; background: var(--cream); border-radius: 10px; max-width: 420px; }
 </style>
 
 <script>
-  import { authClient, errorMessage } from '../../lib/auth-client';
+  import { authClient, errorMessage, isSessionClosed } from '../../lib/auth-client';
+  import { showSessionClosed } from '../../lib/panel-client';
 
   const errorBox = document.getElementById('error')!;
   const okBox = document.getElementById('ok')!;
   const say = (box: HTMLElement, msg: string | null) => {
     errorBox.hidden = okBox.hidden = true;
     if (msg) { box.textContent = msg; box.hidden = false; box.scrollIntoView({ block: 'nearest' }); }
+  };
+  // Si la sesión se cerró, se dice eso (con el enlace para entrar) y no "contraseña incorrecta".
+  const fail = (error: Parameters<typeof errorMessage>[0], prefix = '') => {
+    errorBox.hidden = okBox.hidden = true;
+    if (isSessionClosed(error)) showSessionClosed(errorBox);
+    else { errorBox.textContent = prefix + errorMessage(error); errorBox.hidden = false; }
+    errorBox.scrollIntoView({ block: 'nearest' });
   };
 
   document.getElementById('add-passkey')!.addEventListener('submit', async (e) => {
@@ -126,16 +136,16 @@ const passkeys = await db.query.passkey.findMany({
         location.assign('/admin/login?next=/admin/cuenta');
         return;
       }
-      return say(errorBox, 'No se pudo crear la passkey. ' + errorMessage(error));
+      return fail(error, 'No se pudo activar la huella o el rostro en este dispositivo. ');
     }
     location.reload();
   });
 
   document.querySelectorAll<HTMLButtonElement>('[data-delete-passkey]').forEach((btn) => {
     btn.addEventListener('click', async () => {
-      if (!confirm('¿Eliminar esta passkey?')) return;
+      if (!confirm('¿Quitar este dispositivo? Ya no podrás entrar desde él con tu huella o rostro.')) return;
       const { error } = await authClient.passkey.deletePasskey({ id: btn.dataset.deletePasskey! });
-      if (error) return say(errorBox, errorMessage(error));
+      if (error) return fail(error);
       location.reload();
     });
   });
@@ -150,7 +160,7 @@ const passkeys = await db.query.passkey.findMany({
       newPassword: String(data.get('next')),
       revokeOtherSessions: true,
     });
-    if (error) return say(errorBox, errorMessage(error));
+    if (error) return fail(error);
     form.reset();
     say(okBox, 'Contraseña cambiada. Se cerraron las demás sesiones.');
   });
@@ -159,7 +169,7 @@ const passkeys = await db.query.passkey.findMany({
     e.preventDefault();
     const form = e.currentTarget as HTMLFormElement;
     const { data, error } = await authClient.twoFactor.generateBackupCodes({ password: String(new FormData(form).get('password')) });
-    if (error || !data) return say(errorBox, errorMessage(error));
+    if (error || !data) return fail(error);
     form.reset();
     const list = document.getElementById('codes')!;
     list.replaceChildren(...data.backupCodes.map((c) => Object.assign(document.createElement('li'), { textContent: c })));
