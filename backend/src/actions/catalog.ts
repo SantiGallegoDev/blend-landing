@@ -116,8 +116,11 @@ export const catalog = {
         action: 'bundle.update',
         entity: 'bundle',
         entityId: input.id,
-        before: { price: before.price, size: before.size, active: before.active, pricing: before.pricing },
+        before: { name: before.name, description: before.description, featured: before.featured, price: before.price, size: before.size, active: before.active, pricing: before.pricing },
         after: {
+          name: input.name,
+          description: input.description,
+          featured: input.featured,
           price,
           size: input.size,
           active: input.active,

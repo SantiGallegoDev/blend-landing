@@ -129,9 +129,15 @@ export async function auditDetails(logs: Log[]): Promise<Map<number, AuditDetail
       const link = b ? { href: `/admin/productos/combos/${b.id}`, label: b.name } : undefined;
       const extra: string[] = [];
       if (log.action === 'bundle.update') {
-        if (typeof after.price === 'number') extra.push(before.price !== after.price && typeof before.price === 'number' ? `precio: de ${formatCOP(before.price)} a ${formatCOP(after.price)}` : `precio ${formatCOP(after.price)}`);
+        // Los registros viejos no traen nombre, descripción ni destacado: solo se mencionan si vienen.
+        if (typeof before.name === 'string' && typeof after.name === 'string' && before.name !== after.name) extra.push(`nombre: de ${quote(before.name)} a ${quote(after.name)}`);
+        const priceChanged = typeof after.price === 'number' && typeof before.price === 'number' && before.price !== after.price;
+        if (priceChanged) extra.push(`precio: de ${formatCOP(before.price as number)} a ${formatCOP(after.price as number)}`);
         if (before.size !== after.size && after.size) extra.push(`de ${str(before.size)} a ${str(after.size)} unidades`);
+        if (typeof before.description === 'string' && typeof after.description === 'string' && before.description !== after.description) extra.push(after.description.trim() ? 'cambió la descripción' : 'quitó la descripción');
+        if (typeof before.featured === 'boolean' && typeof after.featured === 'boolean' && before.featured !== after.featured) extra.push(after.featured ? 'quedó destacado en el inicio' : 'dejó de estar destacado');
         if (before.active !== after.active) extra.push(after.active ? 'quedó activo' : 'quedó inactivo');
+        if (!extra.length && typeof after.price === 'number') extra.push(`precio ${formatCOP(after.price)}`);
       }
       const who = link ? `Combo ${LINK_MARK}` : `Combo ${after.name ? quote(str(after.name)) : 'que ya no existe'}`;
       detail = { text: `${who}${extra.length ? `: ${extra.join('; ')}` : ''}.`, link };

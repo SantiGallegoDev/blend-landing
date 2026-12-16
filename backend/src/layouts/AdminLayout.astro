@@ -53,7 +53,8 @@ const isCurrent = (href: string) => (href === '/admin' ? path === href : path ==
 const moreActive = secondary.some((i) => isCurrent(i.href)) || path.startsWith('/admin/cuenta');
 const flash = publishFlash(Astro.url.searchParams);
 const publish = !bare && can(user?.role, 'productos') ? await publishState() : null;
-const initials = (user?.name ?? '?').split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
+// Primera letra de las dos primeras palabras; se saltan signos como "(" o comillas.
+const initials = (user?.name ?? '').split(/\s+/).map((w) => w.match(/\p{L}|\p{N}/u)?.[0] ?? '').filter(Boolean).slice(0, 2).join('').toUpperCase() || '?';
 const today = new Intl.DateTimeFormat('es-CO', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'America/Bogota' }).format(new Date());
 ---
 <!doctype html>

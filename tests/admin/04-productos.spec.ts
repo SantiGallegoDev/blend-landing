@@ -681,6 +681,9 @@ test.describe('combos', () => {
     await page.getByLabel('Destacar en el inicio').check();
     await saveOk(page, 'Combo guardado.');
     await expect(page.locator('.head .badge')).toHaveText(['Activo en la web', 'Destacado en el inicio']);
+    // En Actividad se lee qué cambió (antes solo decía el precio).
+    await page.goto('/admin/actividad');
+    await expect(page.locator('tr', { hasText: 'Editó un combo' }).first()).toContainText('de 6 a 4 unidades; quedó destacado en el inicio; quedó activo.');
 
     const b = (await catalog(request)).bundles.find((x) => x.id === id)!;
     expect(b).toMatchObject({ pricing: 'per_item', size: 4, price: 32000, featured: true, prices: { [latte.id]: 9000, [americano.id]: 8000 } });
