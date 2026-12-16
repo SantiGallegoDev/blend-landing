@@ -4,29 +4,49 @@ import '@fontsource/jetbrains-mono/latin-400.css';
 import '../styles/global.css';
 import Nav from '../components/Nav.astro';
 import Footer from '../components/Footer.astro';
+import { absoluteUrl, breadcrumbLd } from '../data/seo';
 
 interface Props {
   title?: string;
   description?: string;
   /** Ruta o URL absoluta de la imagen para redes sociales (1200×630). */
   image?: string;
+  imageAlt?: string;
+  imageWidth?: number;
+  imageHeight?: number;
+  /** og:type: las fichas de bebidas son "product". */
+  ogType?: 'website' | 'product';
   noindex?: boolean;
+  /** Nodos de schema.org; se publican juntos en un solo @graph. */
   jsonLd?: Record<string, unknown> | Record<string, unknown>[];
+  /** Migas de pan (sin "Inicio"): de la sección a esta página. */
+  breadcrumbs?: { name: string; path: string }[];
   /** false = sin navegación ni footer (páginas internas como /brand). */
   chrome?: boolean;
 }
 
 const {
-  title = 'Blend · Bebidas frías y guías digitales para tu bienestar',
-  description = 'Bebidas en lata con fruta, raíces y café de especialidad, sin azúcar añadida, y e-books para tu cocina y tu rutina. Hecho en Armenia, Quindío; entregas en Armenia y alrededores.',
+  title = 'Blend · Bebidas frías sin azúcar añadida en Armenia',
+  description = 'Bebidas en lata con fruta, raíces y café de especialidad, sin azúcar añadida. Hechas en Armenia, Quindío.',
   image = '/og-blend.jpg',
+  imageAlt = 'Las bebidas en lata de Blend',
+  imageWidth = 1200,
+  imageHeight = 630,
+  ogType = 'website',
   noindex = false,
   jsonLd,
+  breadcrumbs,
   chrome = true,
 } = Astro.props;
 
-const canonical = new URL(Astro.url.pathname, Astro.site);
+// Una sola forma para cada dirección: sin barra final (igual que los enlaces internos y el sitemap).
+const canonical = absoluteUrl(Astro.url.pathname);
 const ogImage = new URL(image, Astro.site);
+
+const nodes = [...(jsonLd ? [jsonLd].flat() : []), ...(breadcrumbs?.length ? [breadcrumbLd(breadcrumbs)] : [])];
+const graph = nodes.length > 0 ? { '@context': 'https://schema.org', '@graph': nodes } : null;
+// Dentro de <script> un "<" del contenido no puede cerrar la etiqueta: se escribe como escape Unicode.
+const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, `${String.fromCharCode(92)}u003c`);
 ---
 <!doctype html>
 <html lang="es-CO">
@@ -42,16 +62,22 @@ const ogImage = new URL(image, Astro.site);
 
     <meta property="og:site_name" content="Blend" />
     <meta property="og:locale" content="es_CO" />
-    <meta property="og:type" content="website" />
+    <meta property="og:type" content={ogType} />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
     <meta property="og:url" content={canonical} />
     <meta property="og:image" content={ogImage} />
+    <meta property="og:image:width" content={String(imageWidth)} />
+    <meta property="og:image:height" content={String(imageHeight)} />
+    <meta property="og:image:alt" content={imageAlt} />
     <meta name="twitter:card" content="summary_large_image" />
 
+    <link rel="icon" href="/favicon.ico" sizes="32x32" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/site.webmanifest" />
     <link rel="sitemap" href="/sitemap-index.xml" />
-    {jsonLd && <script is:inline type="application/ld+json" set:html={JSON.stringify(jsonLd)} />}
+    {graph && <script is:inline type="application/ld+json" set:html={safeJson(graph)} />}
     <slot name="head" />
   </head>
   <body>

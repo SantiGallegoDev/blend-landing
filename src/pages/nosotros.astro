@@ -9,7 +9,8 @@ import { getFeaturedCombo } from '../data/shop';
 import { site, seals } from '../data/site';
 
 // Foto de Katherine y Simón: guárdala como src/assets/marca/nosotros-katherine-y-simon.jpg
-// (sirve .jpg, .jpeg, .png o .webp). Mientras no exista, se muestra el espacio reservado.
+// (sirve .jpg, .jpeg, .png o .webp). Mientras no exista, el bloque del retrato no se pinta
+// y la historia ocupa su lugar; al agregar el archivo, vuelve solo.
 const found = import.meta.glob<{ default: ImageMetadata }>('../assets/marca/nosotros-*.{jpg,jpeg,png,webp}', { eager: true });
 const portrait = Object.values(found)[0]?.default;
 
@@ -41,20 +42,21 @@ const pillars = [
 ];
 ---
 <BaseLayout
-  title="Nosotros · Katherine y Simón, la historia de Blend"
-  description="Blend nace en Armenia, Quindío, de la historia de Katherine y Simón: bebidas en lata sin azúcar añadida y e-books, creados con propósito."
+  title="Nosotros: la historia de Katherine y Simón · Blend"
+  description="Blend nació en casa, en Armenia, Quindío: la historia de Katherine y Simón detrás de las bebidas sin azúcar añadida de Blend."
+  breadcrumbs={[{ name: 'Nosotros', path: '/nosotros' }]}
 >
   <section class="story" aria-labelledby="story-title">
-    <div class="container story-grid">
+    <div class:list={['container', 'story-grid', { 'is-solo': !portrait }]}>
       <header class="story-head">
         <p class="eyebrow" data-rise>Quiénes somos · {site.city}</p>
         <h1 id="story-title" class="h1 story-title" data-rise="2">Hola. Esto es <em>Blend</em>.</h1>
         <p class="story-claim" data-rise="3">{site.claim}</p>
       </header>
 
-      <figure class="portrait" data-rise="3">
-        <div class="portrait-frame arch flavored">
-          {portrait ? (
+      {portrait && (
+        <figure class="portrait" data-rise="3">
+          <div class="portrait-frame arch flavored">
             <Photo
               src={portrait}
               alt={`${site.founders}, fundadores de Blend`}
@@ -62,18 +64,12 @@ const pillars = [
               sizes="(min-width: 900px) 42vw, 100vw"
               focus="50% 30%"
             />
-          ) : (
-            <div class="portrait-empty" role="img" aria-label={`Espacio reservado para la foto de ${site.founders}`}>
-              <span class="eyebrow">{site.founders}</span>
-              <span class="portrait-hint">Aquí va su foto.</span>
-              <span class="mono portrait-path">src/assets/marca/nosotros-katherine-y-simon.jpg</span>
-            </div>
-          )}
-        </div>
-        <figcaption class="portrait-caption">
-          <span class="chip"><span class="chip-dot" style="--flavor: var(--pink)"></span>{site.founders} · {site.city}</span>
-        </figcaption>
-      </figure>
+          </div>
+          <figcaption class="portrait-caption">
+            <span class="chip"><span class="chip-dot" style="--flavor: var(--pink)"></span>{site.founders} · {site.city}</span>
+          </figcaption>
+        </figure>
+      )}
 
       <div class="story-body" data-rise="4">
         {story.map((p) => <p class="story-p">{p}</p>)}
@@ -146,7 +142,9 @@ const pillars = [
     max-width: 24ch;
   }
 
-  /* Retrato: arco de la marca, con el hueco reservado hasta que llegue la foto. */
+  .story-grid.is-solo { grid-template-areas: 'head' 'body'; }
+
+  /* Retrato: arco de la marca. Solo existe cuando ya está la foto. */
   .portrait { grid-area: portrait; margin: 0; display: grid; gap: 14px; justify-items: start; }
   .portrait-frame {
     --flavor: var(--pink);
@@ -154,30 +152,6 @@ const pillars = [
     width: 100%;
     aspect-ratio: 4 / 5;
     background: var(--tint);
-  }
-  .portrait-empty {
-    display: grid;
-    align-content: center;
-    justify-items: center;
-    gap: 10px;
-    height: 100%;
-    padding: 12%;
-    text-align: center;
-    background:
-      radial-gradient(70% 60% at 50% 85%, var(--tint-strong), transparent 70%),
-      radial-gradient(60% 50% at 80% 15%, color-mix(in oklab, var(--sage) 50%, var(--paper)), transparent 70%);
-  }
-  .portrait-hint {
-    font-family: var(--serif);
-    font-size: clamp(26px, 3vw, 40px);
-    font-weight: 300;
-    line-height: 1.05;
-    letter-spacing: -.02em;
-  }
-  .portrait-path {
-    font-size: 11px;
-    color: var(--ink-2);
-    overflow-wrap: anywhere;
   }
 
   .story-body {
@@ -256,6 +230,12 @@ const pillars = [
       align-items: start;
     }
     .portrait { position: sticky; top: calc(var(--nav-h) + 24px); }
+    /* Sin retrato: el saludo a la izquierda y la historia a la derecha. */
+    .story-grid.is-solo {
+      grid-template-columns: 5fr 6fr;
+      grid-template-areas: 'head body';
+    }
+    .story-grid.is-solo .story-head { position: sticky; top: calc(var(--nav-h) + 24px); }
   }
   @media (min-width: 1100px) {
     .pillars-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }

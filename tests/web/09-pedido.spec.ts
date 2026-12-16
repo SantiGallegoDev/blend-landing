@@ -188,7 +188,7 @@ test.describe('/pedido con el enlace correcto', () => {
     await settle(canceled, 'expired');
     await page.goto(link(canceled.id, canceled.token));
     await expect(o.title).toHaveText('El pago se canceló');
-    await expect(o.text).toHaveText('El tiempo para pagar venció o se canceló el pago. No se hizo ningún cobro.');
+    await expect(o.text).toHaveText('El tiempo para pagar venció o se canceló el pago. Si ves un cobro en tu banco, escríbenos por WhatsApp al 311 366 7282 y lo revisamos.');
     await expect(o.primary).toHaveText('Volver al carrito');
     await expect(o.primary).toHaveAttribute('href', '/carrito');
 
@@ -208,7 +208,7 @@ test.describe('/pedido con el enlace correcto', () => {
     expect((await db.order(odd.id)).status).toBe('attention');
     await page.goto(link(odd.id, odd.token));
     await expect(o.title).toHaveText('Estamos revisando tu pedido');
-    await expect(o.text).toHaveText('Te contactamos muy pronto para confirmarlo.');
+    await expect(o.text).toHaveText('Te escribimos para confirmarlo. Si prefieres, escríbenos por WhatsApp al 311 366 7282.');
     await expect(o.root).not.toContainText('confirmado');
   });
 

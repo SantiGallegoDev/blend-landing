@@ -1,10 +1,12 @@
 ---
 import logo from '../assets/marca/logo-blend.webp';
 import PaymentMethods from './PaymentMethods.astro';
-import { getDrinks } from '../data/catalog';
+import { getDrinks, hasEbooks } from '../data/catalog';
 import { site, waLink, instagramUrl } from '../data/site';
 
 const drinks = await getDrinks();
+// Sin e-books publicados no se ofrece "verlos" ni cómo se reciben: solo que vienen.
+const ebooks = await hasEbooks();
 const year = new Date().getFullYear();
 
 const cols = [
@@ -13,11 +15,13 @@ const cols = [
     links: [...drinks.map((d) => ({ label: d.data.name, href: `/bebidas/${d.id}` })), { label: 'Combos', href: '/combos' }],
   },
   {
-    title: 'Digital',
-    links: [
-      { label: 'Todos los e-books', href: '/digital' },
-      { label: 'Cómo los recibes', href: '/ayuda#e-books' },
-    ],
+    title: 'E-books',
+    links: ebooks
+      ? [
+          { label: 'Todos los e-books', href: '/digital' },
+          { label: 'Cómo los recibes', href: '/ayuda#e-books' },
+        ]
+      : [{ label: 'E-books · muy pronto', href: '/digital' }],
   },
   {
     title: 'Blend',
@@ -101,6 +105,8 @@ const cols = [
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 36px 24px;
   }
+  /* En móvil, Contacto ocupa todo el ancho: el correo no cabe en media columna. */
+  .footer-cols nav:last-child { grid-column: 1 / -1; }
   .footer-eyebrow { color: rgba(246, 239, 227, .66); margin-bottom: 14px; }
   .footer-cols ul { display: grid; gap: 4px; }
   .footer-cols a {
@@ -125,11 +131,13 @@ const cols = [
     color: rgba(246, 239, 227, .7);
   }
   .footer-legal { display: flex; gap: 20px; }
+  .footer-legal a { padding-block: 8px; margin-block: -8px; }
   .footer-legal a:hover { color: var(--cream); }
   .footer :focus-visible { outline-color: var(--cream); }
 
   @media (min-width: 900px) {
     .footer-top { grid-template-columns: 1fr 2fr; }
     .footer-cols { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .footer-cols nav:last-child { grid-column: auto; }
   }
 </style>

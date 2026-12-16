@@ -1,22 +1,28 @@
 ---
 import { stockists, placeTags, site, waLink } from '../data/site';
+import { getDelivery } from '../data/shop';
 
+const delivery = await getDelivery();
+
+// "contacto" acepta celular o correo: quien escribe por WhatsApp ya deja su número, pero por
+// correo hace falta saber a dónde responder. El mensaje es opcional.
 const fields = [
-  { name: 'nombre', label: 'Tu nombre', autocomplete: 'name' },
-  { name: 'lugar', label: 'Lugar o negocio', autocomplete: 'organization' },
-  { name: 'ciudad', label: 'Ciudad', autocomplete: 'address-level2' },
-  { name: 'mensaje', label: 'Cuéntanos en una línea', autocomplete: 'off' },
+  { name: 'nombre', label: 'Tu nombre', autocomplete: 'name', required: true },
+  { name: 'lugar', label: 'Lugar o negocio', autocomplete: 'organization', required: true },
+  { name: 'ciudad', label: 'Ciudad', autocomplete: 'address-level2', required: true },
+  { name: 'contacto', label: 'Celular o correo', autocomplete: 'off', required: true },
+  { name: 'mensaje', label: 'Cuéntanos en una línea (opcional)', autocomplete: 'off', required: false },
 ] as const;
 ---
 <section class="dist section" aria-labelledby="dist-title">
   <div class="container dist-grid">
     <div class="dist-copy">
       <p class="eyebrow" data-rise>Negocios · cafés · estudios</p>
-      <h1 id="dist-title" class="h1" data-rise="2">¿Llevamos Blend a <em>tu lugar</em>?</h1>
+      <h1 id="dist-title" class="h1" data-rise="2">Vende Blend en tu café, estudio o <em>tienda</em>.</h1>
       <p class="body" data-rise="3">
-        Hoy entregamos en {site.deliveryArea} y trabajamos con cafés de barrio, estudios de yoga,
-        gimnasios boutique y tiendas pequeñas del Eje Cafetero. Si tu lugar se siente como Blend,
-        queremos conocerlo. ¿Tienes un evento? <a href="#eventos" class="dist-link">Te enlatamos una bebida propia</a>.
+        Hoy entregamos en {delivery.area}. Si tienes un café, un estudio de yoga, un gimnasio o una tienda
+        y tu lugar se siente como Blend, queremos conocerlo: escríbenos y conversamos.
+        ¿Tienes un evento? <a href="#eventos" class="dist-link">Te enlatamos una bebida propia</a>.
       </p>
       <ul class="dist-tags" data-rise="4">
         {placeTags.map((t) => <li class="chip">{t}</li>)}
@@ -36,21 +42,22 @@ const fields = [
       </div>
     </div>
 
-    <form class="dist-form" data-dist-form data-email={site.email} data-rise="3">
+    <form class="dist-form" data-dist-form data-email={site.email} data-wa={waLink('')} data-rise="3">
       <p class="eyebrow">Escríbenos</p>
       {fields.map((f) => (
         <label class="dist-field">
           <span>{f.label}</span>
-          <input type="text" name={f.name} required autocomplete={f.autocomplete} />
+          <input type="text" name={f.name} required={f.required} autocomplete={f.autocomplete} maxlength="160" />
         </label>
       ))}
       <div class="dist-actions">
-        <button class="btn btn-solid" type="submit">Enviar por correo</button>
-        <a class="btn" href={waLink('Hola Blend, tenemos un lugar y queremos llevar Blend.')} target="_blank" rel="noopener" data-dist-wa>
-          Prefiero WhatsApp
-        </a>
+        <button class="btn btn-solid" type="submit">Enviar por WhatsApp</button>
+        <button class="btn" type="button" data-dist-mail>Enviar por correo</button>
       </div>
-      <p class="small">Respondemos en 48 horas. Al enviar se abre tu aplicación de correo con el mensaje listo.</p>
+      <p class="small">
+        Respondemos en 48 horas. Al enviar se abre WhatsApp (o tu aplicación de correo) con el mensaje listo.
+        También puedes escribirnos directo al {site.whatsappDisplay}.
+      </p>
     </form>
   </div>
 </section>
@@ -108,23 +115,27 @@ const fields = [
       const data = new FormData(form);
       const get = (k: string) => String(data.get(k) ?? '').trim();
       return [
-        'Hola Blend, me gustaría llevar sus productos.',
+        'Hola Blend, quiero vender sus bebidas en mi negocio.',
         '',
         `Nombre: ${get('nombre')}`,
         `Lugar o negocio: ${get('lugar')}`,
         `Ciudad: ${get('ciudad')}`,
-        `En una línea: ${get('mensaje')}`,
+        `Contacto: ${get('contacto')}`,
+        ...(get('mensaje') ? [`En una línea: ${get('mensaje')}`] : []),
       ].join('\n');
     };
+    // Principal: WhatsApp con el mensaje listo (no depende de tener una aplicación de correo configurada).
     form.addEventListener('submit', (e) => {
       e.preventDefault();
-      const subject = encodeURIComponent('Distribuidor Blend');
-      window.location.href = `mailto:${form.dataset.email}?subject=${subject}&body=${encodeURIComponent(compose())}`;
+      const url = new URL(form.dataset.wa!);
+      url.searchParams.set('text', compose());
+      window.open(url.toString(), '_blank', 'noopener');
     });
-    const wa = form.querySelector<HTMLAnchorElement>('[data-dist-wa]');
-    wa?.addEventListener('click', () => {
-      if (!form.querySelector<HTMLInputElement>('input')?.value) return;
-      wa.href = `${wa.href.split('?')[0]}?text=${encodeURIComponent(compose())}`;
+    // Segunda opción: el mismo mensaje por correo.
+    form.querySelector<HTMLButtonElement>('[data-dist-mail]')?.addEventListener('click', () => {
+      if (!form.reportValidity()) return;
+      const subject = encodeURIComponent('Quiero vender Blend en mi negocio');
+      window.location.href = `mailto:${form.dataset.email}?subject=${subject}&body=${encodeURIComponent(compose())}`;
     });
   });
 </script>

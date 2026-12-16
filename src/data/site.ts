@@ -9,14 +9,15 @@ export const site = {
   email: 'ventas@univerxoblend.com',
   instagram: 'univerxo_blend',
   city: 'Armenia, Quindío',
-  deliveryArea: 'Armenia y alrededores',
-  deliveryNotes: [
-    'Entrega inmediata según disponibilidad.',
-    'Encargos especiales con mínimo 24 horas.',
-  ],
+  // Cobertura cuando no hay catálogo del panel; con él sale de sus municipios (getDelivery en shop.ts).
+  deliveryArea: 'Armenia y otros municipios del Quindío',
+  // Lo único que se promete sobre tiempos de entrega: no agregar horas ni plazos sin confirmarlos.
+  deliveryPromise: 'Si hay disponibilidad, entregamos de inmediato',
+  // Solo para eventos y bebidas personalizadas, no para la compra normal.
+  eventsNotice: 'Los eventos y las bebidas personalizadas se encargan con mínimo 24 horas.',
   // Lema del catálogo.
   claim: 'Bienestar, sabor e historias que nos conectan.',
-  founders: 'Katherine & Simón',
+  founders: 'Katherine y Simón',
   // Fase 4: se activa cuando el pago con Mercado Pago esté integrado y probado.
   checkoutEnabled: false,
 } as const;
@@ -26,6 +27,11 @@ export function waLink(text = 'Hola Blend, quiero hacer un pedido.'): string {
 }
 
 export const instagramUrl = `https://instagram.com/${site.instagram}`;
+
+// "A", "A y B", "A, B y C".
+export function listText(items: string[]): string {
+  return items.length > 1 ? `${items.slice(0, -1).join(', ')} y ${items.at(-1)}` : items[0] ?? '';
+}
 
 export function formatCOP(value: number): string {
   return new Intl.NumberFormat('es-CO', {
@@ -38,7 +44,7 @@ export function formatCOP(value: number): string {
 export const navLinks = [
   { label: 'Bebidas', href: '/bebidas' },
   { label: 'Combos', href: '/combos' },
-  { label: 'Digital', href: '/digital' },
+  { label: 'E-books', href: '/digital' },
   { label: 'Nosotros', href: '/nosotros' },
   { label: 'Negocios', href: '/negocios' },
 ] as const;
@@ -62,6 +68,9 @@ export type DrinkFormat = {
   // Con el catálogo del panel: qué agrega al carrito (una variante o el combo).
   variantId?: string;
   bundleId?: string;
+  // Combos: lo que se ahorra frente a las mismas latas sueltas, y si admite mezclar sabores.
+  saving?: number;
+  mix?: boolean;
 };
 
 // "$7.000 por lata" para formatos de varias unidades; vacío para la lata suelta.
@@ -76,7 +85,7 @@ export const drinkLines = {
     // Precios del catálogo para toda la línea.
     formats: [
       { id: 'lata', label: 'Lata', detail: '330 ml', price: 10000 },
-      { id: 'six', label: 'Six pack', detail: '6 × 330 ml', price: 42000, units: 6, note: 'Ármalo con los sabores que quieras.' },
+      { id: 'six', label: 'Six pack', detail: '6 × 330 ml', price: 48000, units: 6, note: 'Ármalo con los sabores que quieras.', saving: 12000, mix: true },
       { id: 'litro', label: '1 litro', price: 25000 },
     ] as DrinkFormat[],
   },

@@ -83,7 +83,7 @@ test.describe('carrito con productos', () => {
     await expect(c.line('Sunset').locator('.price')).toHaveText(cop(sunset.price));
     await expect(c.line('Latte Ice').locator('.qty span')).toHaveText('3');
     await expect(c.line('Latte Ice').locator('.price')).toHaveText(cop(3 * latte.price));
-    await expect(c.line('Six pack Flow')).toContainText('2× Detox, 4× Pink Cloud');
+    await expect(c.line('Six pack Flow')).toContainText('2 × Detox, 4 × Pink Cloud');
     await expect(c.line('Six pack Flow').locator('.price')).toHaveText(cop(combo.price));
     // Cada línea de bebida trae su foto.
     await expect(c.lines.locator('img.thumb')).toHaveCount(4);
@@ -223,7 +223,10 @@ test.describe('domicilio', () => {
     await expect(c.city).toHaveAttribute('required', '');
     await expect(c.address).toHaveAttribute('required', '');
     await expect(c.digitalNote).toBeHidden();
-    await expect(c.delivery).toContainText('Entregamos solo en el Quindío.');
+    // Dónde se entrega, cuánto vale el domicilio y cuándo llega: lo mismo que dice el resto de la tienda.
+    await expect(c.delivery).toContainText('Entregamos en todo el Quindío.');
+    await expect(c.delivery).toContainText(new RegExp(`Domicilio ${cop(DELIVERY_FEE).source} por pedido`));
+    await expect(c.delivery).toContainText('Después de pagar te escribimos por WhatsApp para acordar la hora.');
   });
 
   test('el selector trae los municipios del Quindío y la tarifa es la misma en todos', async ({ page }) => {
@@ -292,7 +295,7 @@ test.describe('carrito y stock', () => {
       await page.goto('/carrito');
       const c = cartPage(page);
       await expect(c.stockNote).toBeVisible();
-      await expect(c.stockNote).toHaveText('Sunset: quedan 2.');
+      await expect(c.stockNote).toHaveText('Sunset (Lata 330 ml): quedan 2.');
 
       // Al ajustar la cantidad el aviso se va.
       const minus = c.line('Sunset').getByRole('button', { name: 'Quitar uno' });

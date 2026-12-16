@@ -1,23 +1,54 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
-import LegalDraft from '../components/LegalDraft.astro';
+import LegalSummary from '../components/LegalSummary.astro';
+import { hasEbooks } from '../data/catalog';
+import { getDelivery } from '../data/shop';
+import { site } from '../data/site';
 
-// ⚠︎ Esqueleto. El texto definitivo debe redactarlo o revisarlo un abogado
-// (Ley 1480 de 2011, derecho de retracto en contenido digital, etc.).
+// Resumen de cómo funciona hoy la compra. Los términos definitivos (Ley 1480 de 2011: retracto,
+// cambios y devoluciones, facturación, identificación del vendedor) los redacta un abogado:
+// nada de eso se afirma aquí hasta tener ese documento.
+const ebooks = await hasEbooks();
+const delivery = await getDelivery();
+
 const sections = [
-  { title: 'Quiénes somos', note: 'Razón social, NIT, dirección y datos de contacto de Blend.' },
-  { title: 'Productos y precios', note: 'Cómo se publican los precios (en pesos colombianos, impuestos incluidos) y la disponibilidad.' },
-  { title: 'Pedidos y entregas de bebidas', note: 'Cobertura de entrega, tiempos, costo del domicilio y conservación en frío.' },
-  { title: 'E-books y entrega digital', note: 'Formato, forma de entrega, vigencia del enlace de descarga y uso personal del contenido.' },
-  { title: 'Pagos', note: 'Medios de pago a través de Mercado Pago y tratamiento de pagos rechazados o pendientes.' },
-  { title: 'Retracto, cambios y devoluciones', note: 'Política para bebidas perecederas y para contenido digital, según concepto legal.' },
-  { title: 'Facturación electrónica', note: 'Cómo y cuándo se emite la factura electrónica de cada compra.' },
+  {
+    title: 'Precios',
+    body: ['Los precios de la tienda están en pesos colombianos. El valor del domicilio se suma en el carrito y lo ves antes de pagar.'],
+  },
+  {
+    title: 'Entrega de bebidas',
+    body: [
+      `Entregamos en ${delivery.area}; la lista de municipios está en la página de Ayuda.${delivery.feeText ? ` ${delivery.feeText}.` : ''}`,
+      delivery.promise,
+      site.eventsNotice,
+    ],
+  },
+  ...(ebooks
+    ? [
+        {
+          title: 'E-books',
+          body: ['Los e-books son archivos en PDF. Cuando el pago se confirma, te llega un correo con el enlace para descargarlos.'],
+        },
+      ]
+    : []),
+  {
+    title: 'Pagos',
+    body: [
+      'El pago se hace en línea, en Mercado Pago, con tarjeta débito o crédito, PSE o Efecty. Blend no ve ni guarda los datos de tu tarjeta.',
+      'Cuando el pago se confirma te llega un correo con el resumen del pedido. Con PSE o Efecty la confirmación puede tardar un poco.',
+    ],
+  },
+  {
+    title: 'Dudas o problemas con un pedido',
+    body: ['Escríbenos con el número de tu pedido por cualquiera de los canales de contacto y lo revisamos contigo.'],
+  },
 ];
 ---
-<BaseLayout title="Términos y condiciones · Blend" description="Términos y condiciones de compra en Blend." noindex>
-  <LegalDraft
+<BaseLayout title="Términos y condiciones · Blend" description="Cómo funciona la compra en Blend: precios, entregas y pagos." noindex>
+  <LegalSummary
     title="Términos y condiciones"
-    intro="Estamos preparando este documento con asesoría legal. Mientras tanto, si tienes una pregunta sobre tu pedido, escríbenos."
+    intro="Este es un resumen de cómo funciona hoy la compra en Blend. El documento completo está en preparación. Mientras tanto, si tienes una pregunta sobre tu pedido, escríbenos."
     sections={sections}
   />
 </BaseLayout>

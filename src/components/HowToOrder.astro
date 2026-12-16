@@ -2,15 +2,20 @@
 // Cómo pedir: pasos, precios y entrega tal como los trae el catálogo.
 import PaymentMethods from './PaymentMethods.astro';
 import { site, formatCOP, perUnit, waLink } from '../data/site';
-import { flowFormats } from '../data/shop';
+import { flowFormats, getDelivery } from '../data/shop';
 
+const delivery = await getDelivery();
 const steps = [
-  ['Elige', 'Latas sueltas, un six pack armado con los sabores que quieras o el formato de 1 litro.'],
-  ['Paga aquí', 'Con tarjeta débito o crédito, PSE o Efecty, en una pasarela de pago segura.'],
-  ['Recibe', `Entregamos en ${site.deliveryArea}. ${site.deliveryNotes.join(' ')}`],
+  ['Elige', 'Latas sueltas, un combo armado con los sabores que quieras o el formato de 1 litro.'],
+  ['Paga aquí', 'Con tarjeta débito o crédito, PSE o Efecty, en Mercado Pago.'],
+  ['Recibe', `Entregamos en ${delivery.area}. ${delivery.promise}`],
 ];
 
-const prices = (await flowFormats()).map((f) => [f.label, formatCOP(f.price), perUnit(f)]);
+// Precios de la línea Flow y, al final, lo que vale el domicilio (un solo valor por pedido).
+const prices = [
+  ...(await flowFormats()).map((f) => [`${f.label} · Flow`, formatCOP(f.price), perUnit(f)]),
+  ...(delivery.fee !== null ? [['Domicilio', delivery.fee === 0 ? 'Gratis' : formatCOP(delivery.fee), delivery.fee === 0 ? '' : 'por pedido']] : []),
+];
 ---
 <section class="order section" id="pedir" aria-labelledby="order-title">
   <div class="container order-inner">
@@ -20,7 +25,7 @@ const prices = (await flowFormats()).map((f) => [f.label, formatCOP(f.price), pe
         Eliges, pagas. <em>Te lo llevamos.</em>
       </h2>
       <p class="body" data-reveal="fade-up">
-        Haces tu pedido aquí mismo y te escribimos para coordinar la hora de entrega.
+        Haces tu pedido aquí mismo y te escribimos por WhatsApp para acordar la hora de entrega.
       </p>
       <a href="/bebidas" class="btn btn-solid" data-reveal="fade-up">Elige tus bebidas</a>
       <PaymentMethods size="sm" class="order-pay" />
@@ -44,7 +49,7 @@ const prices = (await flowFormats()).map((f) => [f.label, formatCOP(f.price), pe
     <dl class="order-facts" data-reveal-children>
       {prices.map(([label, value, unit]) => (
         <div>
-          <dt class="eyebrow">{label} · Flow</dt>
+          <dt class="eyebrow">{label}</dt>
           <dd>{value}</dd>
           {unit && <dd class="order-unit small">{unit}</dd>}
         </div>
@@ -58,7 +63,7 @@ const prices = (await flowFormats()).map((f) => [f.label, formatCOP(f.price), pe
   .order-copy { display: grid; gap: 18px; justify-items: start; align-content: start; }
   .order-copy .btn { margin-top: 8px; }
   .order-copy :global(.order-pay) { margin-top: 6px; color: var(--ink-2); }
-  .order-wa a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+  .order-wa a { display: inline-block; padding-block: 7px; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
   .order-steps { list-style: none; margin: 0; padding: 0; display: grid; }
   .order-steps li {
     display: grid;
@@ -72,8 +77,8 @@ const prices = (await flowFormats()).map((f) => [f.label, formatCOP(f.price), pe
   .order-steps .body { margin-top: 6px; }
   .order-facts {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 16px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px 16px;
     margin: 0;
   }
   .order-facts div { border-top: 1px solid var(--line); padding-top: 12px; }
@@ -89,6 +94,6 @@ const prices = (await flowFormats()).map((f) => [f.label, formatCOP(f.price), pe
 
   @media (min-width: 900px) {
     .order-inner { grid-template-columns: 1fr 1.1fr; column-gap: 72px; row-gap: 48px; }
-    .order-facts { grid-column: 1 / -1; max-width: 720px; }
+    .order-facts { grid-column: 1 / -1; grid-template-columns: repeat(4, minmax(0, 1fr)); max-width: 960px; }
   }
 </style>

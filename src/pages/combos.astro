@@ -2,21 +2,40 @@
 // Todos los combos activos del panel, en su orden. Sin catálogo del panel, el six pack Flow de site.ts.
 import BaseLayout from '../layouts/BaseLayout.astro';
 import ComboBuilder from '../components/ComboBuilder.astro';
-import { site } from '../data/site';
-import { getCombos } from '../data/shop';
+import { drinkLines, formatCOP } from '../data/site';
+import { getDrinks } from '../data/catalog';
+import { comboFlavors, comboSaving, getCombos, getDelivery } from '../data/shop';
+import { itemListLd } from '../data/seo';
 
 const combos = await getCombos();
+const drinks = await getDrinks();
+const delivery = await getDelivery();
+
+// La descripción nombra un combo real con su precio y su ahorro: el destacado o, si ninguno,
+// el que admite más sabores. Sin catálogo del panel, el six pack de respaldo de site.ts.
+const lead = combos.find((c) => c.featured) ?? [...combos].sort((a, b) => b.variantIds.length - a.variantIds.length)[0];
+const local = drinkLines.flow.formats;
+const sample = lead
+  ? { name: lead.name, price: lead.price, size: lead.size, saving: comboSaving(lead.size, comboFlavors(lead, drinks)), mix: lead.variantIds.length > 1 }
+  : { name: 'Six pack Flow', price: local.find((f) => f.id === 'six')!.price, size: 6, saving: 6 * local.find((f) => f.id === 'lata')!.price - local.find((f) => f.id === 'six')!.price, mix: true };
+const volume = drinks[0]?.data.volume ?? '330 ml';
+const description = [
+  `Arma tu combo de bebidas Blend: ${sample.name} por ${formatCOP(sample.price)} (${sample.size} latas de ${volume}${sample.saving > 0 ? `, ahorras ${formatCOP(sample.saving)}` : ''}).`,
+  `${sample.mix ? 'Eliges los sabores y te' : 'Te'} lo llevamos frío en el Quindío.`,
+].join(' ');
 ---
 <BaseLayout
-  title="Combos · Blend"
-  description={`Cajas de bebidas Blend para armar a tu gusto: eliges los sabores y te las entregamos frías en ${site.deliveryArea}.`}
+  title="Combos y six packs de bebidas Blend: arma el tuyo"
+  description={description}
+  jsonLd={combos.length > 1 ? itemListLd('Combos Blend', combos.map((c) => ({ name: c.name, path: `/combos#${c.slug}` }))) : undefined}
+  breadcrumbs={[{ name: 'Combos', path: '/combos' }]}
 >
   <section class="combos-hero">
     <div class="container combos-hero-inner">
       <p class="eyebrow" data-rise>Combos Blend</p>
-      <h1 class="h1" data-rise="2">Arma tu <em>caja</em>.</h1>
+      <h1 class="h1" data-rise="2">Arma tu <em>combo</em>.</h1>
       <p class="lead" data-rise="3">
-        Cajas para combinar a tu gusto: eliges cuántas latas de cada sabor y te las llevamos frías a {site.deliveryArea}.
+        Eliges cuántas latas de cada sabor y te las llevamos frías a {delivery.area}.{delivery.feeText && ` ${delivery.feeText}.`}
       </p>
       {combos.length > 1 && (
         <nav class="combos-jump" aria-label="Ir a un combo" data-rise="4">

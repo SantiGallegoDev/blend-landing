@@ -9,6 +9,7 @@ import PaymentMethods from '../../components/PaymentMethods.astro';
 import { getEbooks } from '../../data/catalog';
 import { formatCOP, waLink } from '../../data/site';
 import { cartEnabled } from '../../data/shop';
+import { absoluteUrl } from '../../data/seo';
 
 export const getStaticPaths = (async () => {
   const ebooks = await getEbooks();
@@ -32,22 +33,25 @@ const faq = [
   },
 ].filter((item, i, arr) => arr.findIndex((x) => x.q === item.q) === i);
 
+const url = absoluteUrl(`/digital/${ebook.id}`);
 const jsonLd: Record<string, unknown> = {
-  '@context': 'https://schema.org',
   '@type': 'Product',
   name: e.title,
   description: e.summary,
+  url,
+  sku: ebook.id,
   brand: { '@type': 'Brand', name: 'Blend' },
   category: 'E-book',
 };
 if (e.price) {
-  jsonLd.offers = { '@type': 'Offer', price: e.price, priceCurrency: 'COP', availability: 'https://schema.org/InStock' };
+  jsonLd.offers = { '@type': 'Offer', url, price: e.price, priceCurrency: 'COP', availability: 'https://schema.org/InStock' };
 }
 ---
 <BaseLayout
   title={`${e.title} · Blend Digital`}
   description={e.summary}
   jsonLd={e.draft ? undefined : jsonLd}
+  breadcrumbs={e.draft ? undefined : [{ name: 'E-books', path: '/digital' }, { name: e.title, path: `/digital/${ebook.id}` }]}
   noindex={e.draft}
 >
   <article class="eb">
@@ -197,6 +201,7 @@ if (e.price) {
   .eb-buy :global(.eb-pay) { color: var(--ink-2); }
   .eb-promise li::before {
     content: '♥';
+    content: '♥' / '';
     position: absolute;
     left: 0;
     top: .15em;

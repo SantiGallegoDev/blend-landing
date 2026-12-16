@@ -2,12 +2,12 @@
 name: Sunset
 line: flow
 order: 3
-headline: Acompaña tu bienestar.
-description: Cítrica, aromática y especiada, con zanahoria, jengibre, cúrcuma y limón.
+headline: Cítrica, cálida y con jengibre.
+description: Zanahoria, jengibre, cúrcuma y limón en una lata cítrica y especiada. Vitamina C incluida, sin azúcar añadida.
 ingredients: [Zanahoria, Jengibre, Cúrcuma, Limón]
 extras: [Vitamina C]
 volume: 330 ml
-badges: [Sin azúcar añadida, Keto friendly, Mantener refrigerada, Ingredientes 100 % naturales]
+badges: [Sin azúcar añadida, Keto friendly, Mantener refrigerado, Ingredientes 100 % naturales]
 flavor: "#EA8B15"
 price: 10000
 card:
@@ -25,5 +25,5 @@ gallery:
   - src: ../../assets/bebidas/sunset/la-tarde.png
     alt: Una mujer sonríe al sol con una lata de Sunset junto a la cara
     focus: 55% 40%
-seoDescription: Sunset de Blend Flow. Zanahoria, jengibre, cúrcuma y limón, con vitamina C. Lata de 330 ml sin azúcar añadida, hecha en Armenia, Quindío.
+seoDescription: Sunset de Blend. Zanahoria, jengibre, cúrcuma y limón, con vitamina C. Lata de 330 ml sin azúcar añadida, hecha en Armenia, Quindío.
 ---

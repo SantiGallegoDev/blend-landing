@@ -93,7 +93,7 @@ test.describe('compra de e-books', () => {
 
     // El correo trae el enlace de descarga, y el enlace entrega el PDF.
     const mail = await waitForEmail({ to: who.email, subject: `BLD-${row.number}` });
-    expect(mail.subject).toBe(`Tus e-books de Blend · pedido BLD-${row.number}`);
+    expect(mail.subject).toBe(`Blend: tus e-books del pedido BLD-${row.number}`);
     const link = linksIn(mail.text).find((l) => l.startsWith(`${API_ORIGIN}/d/`));
     expect(link, 'enlace de descarga en el correo').toBeTruthy();
 
@@ -159,7 +159,7 @@ test.describe('compra de e-books', () => {
 
     // Un solo correo al cliente con todo: la bebida, la dirección y el enlace del e-book.
     const mail = await waitForEmail({ to: who.email, subject: `BLD-${row.number}` });
-    expect(mail.subject).toBe(`Pedido BLD-${row.number} confirmado`);
+    expect(mail.subject).toBe(`Blend: tu pedido BLD-${row.number} está confirmado`);
     expect(mail.text).toContain('Latte Ice');
     expect(mail.text).toContain('Vereda La Cristalina');
     const link = linksIn(mail.text).find((l) => l.startsWith(`${API_ORIGIN}/d/`));

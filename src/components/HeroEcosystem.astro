@@ -6,40 +6,56 @@ import Photo from './Photo.astro';
 import EbookCover3D from './EbookCover3D.astro';
 import pinkCloud from '../assets/bebidas/pink-cloud/travertino-palmas.png';
 import latteCutout from '../assets/bebidas/latte-ice/recorte.png';
-import { getEbooks } from '../data/catalog';
-import { site } from '../data/site';
+import { getDrinks, getEbooks, hasEbooks } from '../data/catalog';
+import { cartEnabled, getDelivery } from '../data/shop';
+import { site, formatCOP, listText } from '../data/site';
 
 // Si ya hay un e-book publicado con portada real, protagoniza la escena.
 const featured = (await getEbooks()).find((e) => !e.data.draft && e.data.cover);
+// Mientras no haya e-books publicados, el inicio no los ofrece: solo avisa que vienen.
+const ebooks = await hasEbooks();
+const drinks = await getDrinks();
+const delivery = await getDelivery();
+
+// "Detox, Pink Cloud, Sunset y café frío en lata de 330 ml, desde $ 10.000."
+const names = [
+  ...drinks.filter((d) => d.data.line === 'flow').map((d) => d.data.name),
+  ...(drinks.some((d) => d.data.line === 'cold-coffee') ? ['café frío'] : []),
+];
+const prices = drinks.flatMap((d) => (d.data.price ? [d.data.price] : []));
+const volume = drinks[0]?.data.volume ?? '330 ml';
+const town = site.city.split(',')[0];
 ---
 <section class="hero" aria-labelledby="hero-title">
   <div class="container hero-grid">
     <div class="hero-copy">
       <h1 id="hero-title" class="h1 hero-title" data-rise="2">
-        Bienestar que se <em>toma</em> y se <em>lee</em>.
+        Bebidas frías <em>sin azúcar añadida</em>, hechas en {town}.
       </h1>
       <p class="lead hero-lead" data-rise="3">
-        Bebidas frías en lata, sin azúcar añadida, y e-books para tu cocina y tu rutina.
-        Lo que tomas y lo que lees, con un mismo propósito, desde {site.city}.
+        {listText(names)} en lata de {volume}{prices.length > 0 && `, desde ${formatCOP(Math.min(...prices))}`}.
+        {cartEnabled ? 'Pagas en línea' : 'Pides por WhatsApp'} y te las llevamos frías a tu puerta en {delivery.area}.
+        {ebooks && <>También hay <span class="nowrap">e-books</span> para tu cocina y tu rutina.</>}
       </p>
       <div class="hero-actions" data-rise="4">
         <a class="btn btn-solid" href="/bebidas">Elige tus bebidas</a>
-        <a class="hero-link" href="/digital">Ver los e-books</a>
+        <a class="hero-link" href="/combos">Arma tu combo</a>
+        {ebooks && <a class="hero-link" href="/digital">Ver los e-books</a>}
       </div>
       <ul class="hero-promise" data-rise="5">
-        <li>Entregamos frías en {site.deliveryArea}</li>
-        <li>Sin azúcar añadida</li>
+        {delivery.feeText && <li>{delivery.feeText}</li>}
+        {cartEnabled && <li>Pagas con tarjeta, PSE o Efecty</li>}
       </ul>
     </div>
 
     <div class="hero-scene flavored" data-tilt data-rise="3">
-      <div class="scene" aria-hidden="true">
-        <span class="scene-glow"></span>
-        <span class="scene-ground"></span>
+      <div class="scene">
+        <span class="scene-glow" aria-hidden="true"></span>
+        <span class="scene-ground" aria-hidden="true"></span>
         <div class="scene-arch arch">
-          <Photo src={pinkCloud} alt="" eager sizes="(min-width: 900px) 30vw, 54vw" focus="50% 58%" maxWidth={1100} />
+          <Photo src={pinkCloud} alt="Lata de Pink Cloud sobre travertino, con sombras de palma en la pared" eager sizes="(min-width: 900px) 30vw, 54vw" focus="50% 58%" maxWidth={1100} />
         </div>
-        <div class="scene-book">
+        <div class="scene-book" aria-hidden="true">
           {featured ? (
             <EbookCover3D
               title={featured.data.title}
@@ -54,14 +70,14 @@ const featured = (await getEbooks()).find((e) => !e.data.draft && e.data.cover);
           )}
         </div>
         <div class="scene-can">
-          <Photo src={latteCutout} alt="" fit="contain" eager sizes="(min-width: 900px) 12vw, 24vw" maxWidth={560} />
+          <Photo src={latteCutout} alt="Lata de Latte Ice" fit="contain" eager sizes="(min-width: 900px) 12vw, 24vw" maxWidth={560} />
         </div>
       </div>
       <a class="scene-tag scene-tag-drinks" href="/bebidas">
-        <span class="chip-dot"></span>Para tomar <span class="scene-tag-sub">· 5 latas</span>
+        <span class="chip-dot"></span>Para tomar <span class="scene-tag-sub">· {drinks.length} sabores</span>
       </a>
       <a class="scene-tag scene-tag-books" href="/digital">
-        <span class="chip-dot"></span>Para leer <span class="scene-tag-sub">· e-books</span>
+        <span class="chip-dot"></span>Para leer <span class="scene-tag-sub">· {ebooks ? 'e-books' : 'muy pronto'}</span>
       </a>
     </div>
   </div>
@@ -77,9 +93,9 @@ const featured = (await getEbooks()).find((e) => !e.data.draft && e.data.cover);
   .hero { padding-block: clamp(24px, 4vw, 56px) 0; overflow: hidden; }
   .hero-grid { display: grid; gap: clamp(32px, 5vw, 56px); align-items: center; }
   .hero-copy { display: grid; gap: 20px; justify-items: start; }
-  .hero-title { max-width: 12ch; }
+  .hero-title { max-width: 15ch; }
   .hero-lead { max-width: 44ch; }
-  .hero-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 4px; }
+  .hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 22px; margin-top: 4px; }
   .hero-link {
     font-family: var(--serif);
     font-style: italic;
@@ -99,7 +115,7 @@ const featured = (await getEbooks()).find((e) => !e.data.draft && e.data.cover);
     color: var(--ink-2);
   }
   .hero-promise li { display: inline-flex; align-items: center; gap: 8px; }
-  .hero-promise li::before { content: '♥'; font-size: 9px; color: var(--pink); }
+  .hero-promise li::before { content: '♥'; content: '♥' / ''; font-size: 9px; color: var(--pink); }
 
   /* La escena: sin marco. El arco es la única forma; lata y libro flotan delante. */
   .hero-scene { --flavor: var(--pink); position: relative; }

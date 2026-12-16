@@ -13,6 +13,8 @@ interface Props {
   eager?: boolean;
   transitionName?: string;
   maxWidth?: number;
+  /** Proporción (ancho / alto) de la caja donde se muestra con recorte, p. ej. 4 / 5. */
+  boxRatio?: number;
 }
 
 const {
@@ -25,9 +27,20 @@ const {
   eager = false,
   transitionName,
   maxWidth = 1600,
+  boxRatio,
 } = Astro.props;
 
-const top = Math.min(src.width, maxWidth);
+// Una foto más ancha que su caja se recorta a lo alto y solo se ve una franja de ella: para que
+// esa franja no salga pixelada hay que pedir una imagen más ancha de lo que dice `sizes`.
+const zoom = fit === 'cover' && boxRatio ? Math.max(1, src.width / src.height / boxRatio) : 1;
+const scaledSizes =
+  zoom > 1.05
+    ? sizes
+        .split(',')
+        .map((part) => part.trim().replace(/(\S+)$/, (length) => `calc(${length} * ${zoom.toFixed(2)})`))
+        .join(', ')
+    : sizes;
+const top = Math.min(src.width, Math.round(maxWidth * zoom));
 const preset = [360, 560, 800, 1100, 1400];
 const widths = [...preset.filter((w) => w < top - 80), top];
 // Los recortes con transparencia necesitan PNG como formato de respaldo.
@@ -43,7 +56,7 @@ const style = [
   src={src}
   alt={alt}
   widths={widths}
-  sizes={sizes}
+  sizes={scaledSizes}
   formats={['avif', 'webp']}
   fallbackFormat={fallbackFormat}
   class:list={[fit === 'contain' ? 'media-contain' : 'media-cover', className]}

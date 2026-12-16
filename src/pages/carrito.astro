@@ -2,30 +2,38 @@
 // Carrito y checkout. El navegador solo arma la lista; el total real lo calcula el servidor
 // y el pago ocurre en Mercado Pago. Se activa con site.checkoutEnabled + BLEND_API_URL.
 import { getImage } from 'astro:assets';
-import { getCollection, getEntry } from 'astro:content';
+import { getCollection } from 'astro:content';
+import type { ImageMetadata } from 'astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 import PaymentMethods from '../components/PaymentMethods.astro';
-import { API_URL, CHECKOUT_ON } from '../data/blend-api';
-import { getDrinks, getEbooks } from '../data/catalog';
+import { API_URL } from '../data/blend-api';
+import { getDrinks, getEbooks, hasEbooks } from '../data/catalog';
+import { cartEnabled as enabled, getDelivery } from '../data/shop';
 import { site, waLink } from '../data/site';
 
-const enabled = (site.checkoutEnabled || CHECKOUT_ON) && !!API_URL;
 const drinks = await getDrinks();
 const ebooks = await getEbooks();
 const combos = await getCollection('combos');
-// Entregas solo en el Quindío, con domicilio de valor fijo.
-const domicilio = (await getEntry('domicilio', 'config'))?.data ?? { fee: null, cities: [], note: '' };
+// Entregas solo en los municipios del panel, con domicilio de valor fijo por pedido.
+const delivery = await getDelivery();
+const domicilio = { fee: delivery.fee, cities: delivery.cities, note: delivery.note };
 
-type Entry = { product: string; variant: string; price: number; digital: boolean; href: string; thumb: string | null; color: string };
+// Miniatura sin recortar (el lado corto a 192 px): el recorte lo hace el navegador con el mismo
+// punto de enfoque de la foto, para que la lata no quede cortada.
+const thumbOf = async (src: ImageMetadata) =>
+  (await getImage({ src, ...(src.width >= src.height ? { height: 192 } : { width: 192 }), format: 'webp' })).src;
+
+type Entry = { product: string; variant: string; price: number; digital: boolean; href: string; thumb: string | null; color: string; focus?: string; fit?: string };
 const variants: Record<string, Entry> = {};
 for (const d of drinks) {
-  const thumb = (await getImage({ src: d.data.card.src, width: 160, height: 160, fit: 'cover', format: 'webp' })).src;
+  const { card } = d.data;
+  const thumb = await thumbOf(card.src);
   for (const v of d.data.variants) {
-    variants[v.id] = { product: d.data.name, variant: v.name, price: v.price, digital: false, href: `/bebidas/${d.id}`, thumb, color: d.data.flavor };
+    variants[v.id] = { product: d.data.name, variant: v.name, price: v.price, digital: false, href: `/bebidas/${d.id}`, thumb, color: d.data.flavor, focus: card.focus, fit: card.fit };
   }
 }
 for (const e of ebooks) {
-  const thumb = e.data.cover ? (await getImage({ src: e.data.cover.src, width: 160, height: 160, fit: 'cover', format: 'webp' })).src : null;
+  const thumb = e.data.cover ? await thumbOf(e.data.cover.src) : null;
   for (const v of e.data.variants) {
     variants[v.id] = { product: e.data.title, variant: v.name, price: v.price, digital: true, href: `/digital/${e.id}`, thumb, color: e.data.coverColor };
   }
@@ -33,7 +41,7 @@ for (const e of ebooks) {
 const bundles = Object.fromEntries(
   combos.map((c) => [c.id, { name: c.data.name, size: c.data.size, pricing: c.data.pricing, price: c.data.price, prices: c.data.prices }]),
 );
-const data = JSON.stringify({ api: API_URL ?? '', variants, bundles, delivery: domicilio }).replace(/</g, '\\u003c');
+const data = JSON.stringify({ api: API_URL ?? '', wa: site.whatsappDisplay, variants, bundles, delivery: domicilio }).replace(/</g, '\\u003c');
 ---
 <BaseLayout title="Tu carrito · Blend" description="Revisa tu pedido y paga en línea con tarjeta, PSE o Efecty." noindex>
   <section class="container section-sm cart" data-enabled={enabled ? 'true' : 'false'}>
@@ -44,7 +52,7 @@ const data = JSON.stringify({ api: API_URL ?? '', variants, bundles, delivery: d
       <p class="body">Tu carrito está vacío.</p>
       <div class="cart-actions">
         <a href="/bebidas" class="btn btn-solid">Ver bebidas</a>
-        <a href="/digital" class="btn">Ver e-books</a>
+        {(await hasEbooks()) ? <a href="/digital" class="btn">Ver e-books</a> : <a href="/combos" class="btn">Ver combos</a>}
       </div>
     </div>
 
@@ -66,8 +74,12 @@ const data = JSON.stringify({ api: API_URL ?? '', variants, bundles, delivery: d
             <label class="field"><span>Nombre</span><input name="name" autocomplete="name" required maxlength="80" /></label>
             <label class="field"><span>Correo</span><input type="email" name="email" autocomplete="email" required maxlength="160" /></label>
             <label class="field"><span>Celular (WhatsApp)</span><input type="tel" name="phone" autocomplete="tel" required maxlength="20" /></label>
+            <p class="small field-hint" id="phone-hint" hidden>Te escribimos a este número para coordinar la entrega.</p>
             <fieldset class="delivery" hidden>
               <legend class="eyebrow">Entrega</legend>
+              <p class="small delivery-terms">
+                Entregamos en {delivery.area}.{delivery.feeText && ` ${delivery.feeText}.`} Después de pagar te escribimos por WhatsApp para acordar la hora.{delivery.note && ` ${delivery.note}`}
+              </p>
               <label class="field">
                 <span>Municipio (Quindío)</span>
                 <select name="city" autocomplete="address-level2">
@@ -76,7 +88,6 @@ const data = JSON.stringify({ api: API_URL ?? '', variants, bundles, delivery: d
                 </select>
               </label>
               <label class="field"><span>Dirección</span><input name="address" autocomplete="street-address" maxlength="200" placeholder="Calle, número y barrio" /></label>
-              <p class="small">Entregamos solo en el Quindío.{domicilio.note && ` ${domicilio.note}`}</p>
               <label class="field"><span>Indicaciones (opcional)</span><input name="notes" maxlength="300" placeholder="Torre, apartamento, portería…" /></label>
             </fieldset>
             <p class="small digital-note" hidden>Los e-books llegan a tu correo apenas se confirma el pago.</p>
@@ -87,7 +98,7 @@ const data = JSON.stringify({ api: API_URL ?? '', variants, bundles, delivery: d
             <p class="error small" role="alert" hidden></p>
             <button type="submit" class="btn btn-solid btn-block">Ir a pagar</button>
             <PaymentMethods size="sm" label="Pago seguro" class="cart-pay" />
-            <p class="small">Blend nunca ve ni guarda los datos de tu tarjeta.</p>
+            <p class="small cart-secure">Pagas en Mercado Pago con tarjeta, PSE o Efecty. No guardamos los datos de tu tarjeta.</p>
             <p class="small cart-wa">
               ¿Prefieres WhatsApp? <a data-wa href={waLink()} target="_blank" rel="noopener">Envíanos este pedido al {site.whatsappDisplay}</a>
             </p>
@@ -119,6 +130,8 @@ const data = JSON.stringify({ api: API_URL ?? '', variants, bundles, delivery: d
     border-bottom: 1px solid var(--line);
   }
   .cart-lines :global(.thumb) { width: 64px; height: 64px; border-radius: 14px; object-fit: cover; background: var(--cream); }
+  /* Recortes sin fondo: la lata entera, sobre el color del sabor aclarado. */
+  .cart-lines :global(.thumb.is-contain) { object-fit: contain; padding: 5px; }
   .cart-lines :global(.name) { font-family: var(--serif); font-size: 22px; font-weight: 320; line-height: 1.15; text-decoration: none; color: inherit; }
   .cart-lines :global(.detail) { font-size: 14px; color: var(--ink-2); }
   .cart-lines :global(.qty) { display: inline-flex; align-items: center; gap: 4px; margin-top: 8px; border: 1px solid var(--line); border-radius: 999px; }
@@ -134,7 +147,8 @@ const data = JSON.stringify({ api: API_URL ?? '', variants, bundles, delivery: d
   .totals .total dd { font-size: 18px; }
   .checkout { display: grid; gap: 18px; }
   .checkout :global(.cart-pay) { color: var(--ink-2); justify-content: center; }
-  .cart-wa { text-align: center; }
+  .cart-wa, .cart-secure { text-align: center; }
+  .field-hint { margin-top: -10px; }
   .cart-wa a { text-decoration: underline; text-underline-offset: 3px; }
   .delivery { display: grid; gap: 18px; border: 0; padding: 0; margin: 0; }
   .field { display: grid; gap: 6px; }
@@ -162,9 +176,10 @@ const data = JSON.stringify({ api: API_URL ?? '', variants, bundles, delivery: d
   import { readCart, saveCart, rememberOrder, setItemQty, removeBundle, onCartChange, type Cart } from '../scripts/cart';
   import { loadStock } from '../scripts/stock';
 
-  type Entry = { product: string; variant: string; price: number; digital: boolean; href: string; thumb: string | null; color: string };
+  type Entry = { product: string; variant: string; price: number; digital: boolean; href: string; thumb: string | null; color: string; focus?: string; fit?: string };
   const data = JSON.parse(document.getElementById('cart-data')!.textContent!) as {
     api: string;
+    wa: string;
     variants: Record<string, Entry>;
     bundles: Record<string, { name: string; size: number; pricing: 'fixed' | 'per_item'; price: number; prices: Record<string, number> }>;
     delivery: { fee: number | null; cities: string[]; note: string };
@@ -183,7 +198,15 @@ const data = JSON.stringify({ api: API_URL ?? '', variants, bundles, delivery: d
   }
 
   function thumb(entry?: Entry) {
-    if (entry?.thumb) return el('img', { className: 'thumb', src: entry.thumb, alt: '', width: 64, height: 64 });
+    if (entry?.thumb) {
+      const img = el('img', { className: 'thumb', src: entry.thumb, alt: '', width: 64, height: 64 });
+      if (entry.focus) img.style.objectPosition = entry.focus;
+      if (entry.fit === 'contain') {
+        img.classList.add('is-contain');
+        img.style.background = `color-mix(in oklab, ${entry.color} 22%, var(--cream))`;
+      }
+      return img;
+    }
     const block = el('span', { className: 'thumb' });
     if (entry) block.style.background = entry.color;
     return block;
@@ -232,7 +255,7 @@ const data = JSON.stringify({ api: API_URL ?? '', variants, bundles, delivery: d
       }),
       ...cart.bundles.map((b) => {
         const bundle = data.bundles[b.bundleId];
-        const detail = b.picks.map((p) => `${p.qty}× ${data.variants[p.variantId].product}`).join(', ');
+        const detail = b.picks.map((p) => `${p.qty} × ${data.variants[p.variantId].product}`).join(', ');
         return el(
           'li',
           {},
@@ -256,7 +279,7 @@ const data = JSON.stringify({ api: API_URL ?? '', variants, bundles, delivery: d
     if (submit) submit.disabled = noDelivery;
     const errorBox = form?.querySelector<HTMLElement>('.error');
     if (errorBox && noDelivery) {
-      errorBox.textContent = 'Por ahora los domicilios se coordinan por WhatsApp.';
+      errorBox.textContent = `Por ahora los domicilios se coordinan por WhatsApp: escríbenos al ${data.wa}.`;
       errorBox.hidden = false;
     }
     root.querySelector('[data-total]')!.textContent = cop.format(subtotal + (enabled ? fee : 0));
@@ -266,13 +289,20 @@ const data = JSON.stringify({ api: API_URL ?? '', variants, bundles, delivery: d
       form.querySelector<HTMLInputElement>('[name=address]')!.required = physical;
       form.querySelector<HTMLSelectElement>('[name=city]')!.required = physical;
       form.querySelector<HTMLElement>('.digital-note')!.hidden = !digital;
+      // El celular solo se usa para coordinar la entrega cuando el pedido lleva bebidas.
+      const hint = form.querySelector<HTMLElement>('#phone-hint')!;
+      const phone = form.querySelector<HTMLInputElement>('[name=phone]')!;
+      hint.hidden = !physical;
+      if (physical) phone.setAttribute('aria-describedby', hint.id);
+      else phone.removeAttribute('aria-describedby');
     }
 
     // Aviso si alguna cantidad supera lo disponible ahora.
     const short = cart.items.filter((i) => typeof stock[i.variantId] === 'number' && i.qty > (stock[i.variantId] as number));
     const box = root.querySelector<HTMLElement>('.cart-stock')!;
     box.hidden = short.length === 0;
-    box.textContent = short.map((i) => `${data.variants[i.variantId].product}: quedan ${stock[i.variantId]}.`).join(' ');
+    // Con la presentación: "quedan 2" de la lata no es lo mismo que del litro.
+    box.textContent = short.map((i) => `${data.variants[i.variantId].product} (${data.variants[i.variantId].variant}): quedan ${stock[i.variantId]}.`).join(' ');
 
     // Sin pagos en línea: el carrito arma el mensaje de WhatsApp.
     const wa = root.querySelector<HTMLAnchorElement>('[data-wa]');
@@ -300,8 +330,10 @@ const data = JSON.stringify({ api: API_URL ?? '', variants, bundles, delivery: d
 
   // Fallo al iniciar el pago con un mensaje pensado para el comprador.
   class CheckoutFailed extends Error {}
-  const RETRY = 'No se pudo iniciar el pago. Inténtalo de nuevo en unos minutos.';
-  const OFFLINE = 'No pudimos conectar con el servidor de pagos. Revisa tu conexión a internet e inténtalo de nuevo.';
+  const HELP = `escríbenos por WhatsApp al ${data.wa}`;
+  const RETRY = `No se pudo iniciar el pago. Inténtalo de nuevo en unos minutos o ${HELP}.`;
+  const OFFLINE = `No pudimos conectar con el servidor de pagos. Revisa tu conexión a internet e inténtalo de nuevo; si sigue igual, ${HELP}.`;
+  const PAY = 'Ir a pagar';
 
   form?.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -339,7 +371,17 @@ const data = JSON.stringify({ api: API_URL ?? '', variants, bundles, delivery: d
       errorBox.textContent = err instanceof CheckoutFailed ? err.message : RETRY;
       errorBox.hidden = false;
       button.disabled = false;
-      button.textContent = 'Ir a pagar';
+      button.textContent = PAY;
     }
+  });
+
+  // Al volver atrás desde Mercado Pago el navegador puede restaurar esta página tal como quedó
+  // (con el botón bloqueado en "Abriendo el pago seguro…"): se deja lista para pagar otra vez.
+  window.addEventListener('pageshow', (e) => {
+    const button = form?.querySelector<HTMLButtonElement>('button[type=submit]');
+    if (!e.persisted || !button) return;
+    button.textContent = PAY;
+    button.disabled = false;
+    render();
   });
 </script>

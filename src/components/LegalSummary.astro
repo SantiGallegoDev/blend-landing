@@ -1,0 +1,42 @@
+---
+// Página legal en su versión corta: solo lo que hoy es cierto en la tienda, en lenguaje claro.
+// Los textos definitivos (política de datos y términos) los redacta un abogado; al llegar,
+// reemplazan estas secciones. Aquí no van razón social, NIT, plazos ni políticas sin confirmar.
+import { site, waLink } from '../data/site';
+
+interface Props {
+  title: string;
+  intro: string;
+  sections: { title: string; body: string[] }[];
+}
+const { title, intro, sections } = Astro.props;
+---
+<section class="container section legal">
+  <p class="eyebrow">Legal</p>
+  <h1 class="h1">{title}</h1>
+  <p class="lead">{intro}</p>
+  <div class="legal-list">
+    {sections.map((s) => (
+      <section>
+        <h2 class="h3">{s.title}</h2>
+        {s.body.map((p) => <p class="body">{p}</p>)}
+      </section>
+    ))}
+    <section>
+      <h2 class="h3">Contacto</h2>
+      <p class="body">
+        Escríbenos a <a href={`mailto:${site.email}`}>{site.email}</a> o por WhatsApp al{' '}
+        <a href={waLink('Hola Blend, tengo una pregunta.')} target="_blank" rel="noopener">{site.whatsappDisplay}</a>.
+      </p>
+    </section>
+  </div>
+</section>
+
+<style>
+  .legal { display: grid; gap: 20px; max-width: 860px; }
+  .legal .lead { max-width: 60ch; }
+  .legal-list { display: grid; margin-top: 24px; border-top: 1px solid var(--line); }
+  .legal-list section { display: grid; gap: 10px; padding-block: 24px; border-bottom: 1px solid var(--line); }
+  .legal-list .body { max-width: 68ch; }
+  .legal-list a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+</style>

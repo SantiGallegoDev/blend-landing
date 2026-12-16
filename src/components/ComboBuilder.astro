@@ -1,12 +1,12 @@
 ---
-// Un combo del panel como caja que se arma a gusto. Precio fijo por caja o por sabor (per_item).
-// Con carrito, cada sabor tiene su contador y la caja se agrega al completar `size` latas;
-// sin carrito (o sin catálogo del panel), el pedido va a WhatsApp.
+// Un combo del panel que se arma a gusto. Precio fijo por combo o por sabor (per_item).
+// Con carrito, cada sabor tiene su contador y el combo se agrega al completar `size` latas
+// (con un solo sabor ya viene completo); sin carrito o sin catálogo del panel, el pedido va a WhatsApp.
 import Photo from './Photo.astro';
 import { getDrinks } from '../data/catalog';
 import { site, drinkLines, formatCOP, perUnit, waLink } from '../data/site';
-import { cartEnabled, comboLabel, type Combo } from '../data/shop';
-import { API_URL, bundleUnitPrice } from '../data/blend-api';
+import { cartEnabled, comboDescription, comboFlavors, comboLabel, comboSaving, getDelivery, type Combo } from '../data/shop';
+import { API_URL } from '../data/blend-api';
 
 interface Props {
   // Sin combo: el six pack Flow de site.ts (modo sin catálogo del panel).
@@ -20,46 +20,62 @@ interface Props {
 
 const { combo, eyebrow, flip = false, showAll = false } = Astro.props;
 const drinks = await getDrinks();
+const delivery = await getDelivery();
 const local = drinkLines.flow.formats.find((f) => f.id === 'six')!;
+const localCan = drinkLines.flow.formats.find((f) => f.id === 'lata')!;
 
 const name = combo?.name ?? 'Six pack Flow';
 const slug = combo?.slug ?? 'six-pack-flow';
 const size = combo?.size ?? local.units ?? 6;
 const perItem = combo?.pricing === 'per_item';
 const price = combo?.price ?? local.price;
-const description = combo?.description || 'Seis latas de Flow combinadas a tu gusto: todas del mismo sabor o una mezcla de los tres.';
 
-// Sabores en el orden del catálogo, con la variante que entra en la caja y su precio dentro de ella.
+// Sabores en el orden del catálogo, con la variante que entra en el combo, su precio dentro de él
+// y lo que vale la misma lata suelta.
 const flavors = combo
-  ? drinks.flatMap((d) => {
-      const v = d.data.variants.find((x) => combo.variantIds.includes(x.id));
-      return v ? [{ drink: d, variantId: v.id, unit: bundleUnitPrice(combo, v.id) }] : [];
-    })
-  : drinks.filter((d) => d.data.line === 'flow').map((d) => ({ drink: d, variantId: undefined, unit: 0 }));
+  ? comboFlavors(combo, drinks)
+  : drinks
+      .filter((d) => d.data.line === 'flow')
+      .map((d) => ({ drink: d, variantId: undefined, unit: Math.round(local.price / size), loose: localCan.price }));
+// Sin descripción en el panel: un texto neutro con los sabores reales de este combo.
+const description = combo?.description || comboDescription(size, flavors.map((f) => f.drink.data.name));
+const saving = comboSaving(size, flavors);
 const accent = flavors[0]?.drink.data.flavor ?? '#DC4981';
 const volume = flavors[0]?.drink.data.volume ?? '330 ml';
-const fixedFormat = { id: 'combo', label: comboLabel(size), price, units: size };
+// Precio por sabor con varios sabores: el total depende de lo que se elija ("Desde…").
+const open = perItem && flavors.length > 1;
+const total = perItem && flavors.length === 1 ? size * flavors[0].unit : price;
+const fixedFormat = { id: 'combo', label: comboLabel(size), price: total, units: size };
 const builder = cartEnabled && !!combo && flavors.length > 0;
-const waText = `Hola Blend, quiero armar ${name}. Mis sabores: `;
+// Con un solo sabor no hay nada que elegir: el combo ya viene completo.
+const single = builder && flavors.length === 1;
+const waText = single ? `Hola Blend, quiero pedir ${name}.` : `Hola Blend, quiero armar ${name}. Mis sabores: `;
 const titleId = `combo-${slug}-title`;
 const arches = flavors.slice(0, 3);
+// Ancho real de cada arco (uno solo ocupa hasta 360 px): con él se pide una imagen que no salga pixelada.
+const archSizes =
+  arches.length === 1
+    ? '(min-width: 440px) 360px, 82vw'
+    : arches.length === 2
+      ? '(min-width: 640px) 250px, 40vw'
+      : '(min-width: 1000px) 16vw, 30vw';
 ---
 <section class="pack section" id={slug} aria-labelledby={titleId}>
   <div class="container">
     <div class:list={['pack-panel', { 'is-flip': flip }]} style={`--accent:${accent}`}>
-      <div class:list={['pack-visual', { 'has-photo': combo?.image }]} data-count={arches.length} aria-hidden="true" data-reveal-children>
+      <div class:list={['pack-visual', { 'has-photo': combo?.image }]} data-count={arches.length} data-reveal-children>
         {combo?.image ? (
           <div class="pack-photo arch">
-            <Photo src={combo.image.src} alt="" focus={combo.image.focus} fit={combo.image.fit} sizes="(min-width: 1000px) 40vw, 90vw" maxWidth={1100} />
+            <Photo src={combo.image.src} alt={combo.image.alt || name} focus={combo.image.focus} fit={combo.image.fit} sizes="(min-width: 1000px) 40vw, 90vw" maxWidth={1100} />
           </div>
         ) : (
           arches.map(({ drink: d }) => (
             <div class="pack-can arch flavored" style={`--flavor:${d.data.flavor}`}>
-              <Photo src={d.data.card.src} alt="" focus={d.data.card.focus} fit={d.data.card.fit} sizes="(min-width: 1000px) 16vw, 30vw" maxWidth={700} />
+              <Photo src={d.data.card.src} alt={d.data.card.alt} focus={d.data.card.focus} fit={d.data.card.fit} sizes={archSizes} boxRatio={3 / 4} maxWidth={arches.length === 1 ? 1100 : 700} />
             </div>
           ))
         )}
-        <span class="pack-seal">
+        <span class="pack-seal" aria-hidden="true">
           <span class="pack-seal-num">{size}</span>
           <span class="pack-seal-txt">latas</span>
         </span>
@@ -92,15 +108,19 @@ const arches = flavors.slice(0, 3);
                     </span>
                     <small class="pack-out" hidden>Agotado</small>
                   </a>
-                  <span class="pack-step" role="group" aria-label={`Latas de ${d.data.name}`}>
-                    <button type="button" data-step="-1" aria-label={`Quitar una ${d.data.name}`}>−</button>
-                    <output data-count>0</output>
-                    <button type="button" data-step="1" aria-label={`Agregar una ${d.data.name}`}>+</button>
-                  </span>
+                  {single ? (
+                    <span class="pack-fixed"><output data-count>{size}</output> latas</span>
+                  ) : (
+                    <span class="pack-step" role="group" aria-label={`Latas de ${d.data.name}`}>
+                      <button type="button" data-step="-1" aria-label={`Quitar una ${d.data.name}`}>−</button>
+                      <output data-count>0</output>
+                      <button type="button" data-step="1" aria-label={`Agregar una ${d.data.name}`}>+</button>
+                    </span>
+                  )}
                 </li>
               ))}
             </ul>
-            <p class="small pack-left" aria-live="polite" data-left>Elige {size} latas.</p>
+            <p class="small pack-left" aria-live="polite" data-left>{single ? 'Tu combo ya viene completo.' : `Elige ${size} latas.`}</p>
           </div>
         ) : (
           <ul class="pack-flavors" data-reveal="fade-up" aria-label={`Sabores de ${name}`}>
@@ -115,31 +135,32 @@ const arches = flavors.slice(0, 3);
         )}
 
         <div class="pack-buy" data-reveal="fade-up">
-          <p class="pack-price" data-pack-total aria-live="polite">{perItem ? `Desde ${formatCOP(price)}` : formatCOP(price)}</p>
+          <p class="pack-price" data-pack-total aria-live="polite">{open ? `Desde ${formatCOP(price)}` : formatCOP(total)}</p>
           <p class="small" data-pack-detail>
-            {perItem ? `${size} latas · el total depende de los sabores que elijas` : `${perUnit(fixedFormat)} · ${size} × ${volume}`}
+            {open ? `${size} latas · el total depende de los sabores que elijas` : `${perUnit(fixedFormat)} · ${size} × ${volume}`}
           </p>
+          {saving > 0 && <p class="small pack-saving">Ahorras {formatCOP(saving)} frente a comprarlas sueltas.</p>}
         </div>
         <div class="pack-cta" data-reveal="fade-up">
           {builder ? (
-            <button type="button" class="btn btn-solid" data-pack-add disabled>Agregar caja al carrito</button>
+            <button type="button" class="btn btn-solid" data-pack-add disabled={!single}>Agregar combo al carrito</button>
           ) : (
-            <a href={waLink(waText)} class="btn btn-solid" target="_blank" rel="noopener">Armar mi caja</a>
+            <a href={waLink(waText)} class="btn btn-solid" target="_blank" rel="noopener">Armar mi combo</a>
           )}
-          {showAll ? (
-            <a href="/combos" class="link-arrow">Ver todos los combos</a>
-          ) : (
-            <p class="small">Entregamos frías en {site.deliveryArea}.</p>
-          )}
+          {showAll && <a href="/combos" class="link-arrow">Ver todos los combos</a>}
         </div>
         {builder && (
           <p class="small pack-added" role="status" data-pack-added hidden>
-            Tu caja quedó en el carrito. <a href="/carrito" class="link-arrow">Ver carrito</a>
+            Tu combo quedó en el carrito. <a href="/carrito" class="link-arrow">Ver carrito</a>
           </p>
         )}
+        <p class="small pack-delivery">
+          Entregamos frías en {delivery.area}.{delivery.feeText && ` ${delivery.feeText}.`}
+        </p>
         {builder && (
           <p class="small pack-wa">
-            ¿Prefieres WhatsApp? <a href={waLink(waText)} target="_blank" rel="noopener">Arma tu caja por chat al {site.whatsappDisplay}</a>
+            ¿Prefieres WhatsApp?{' '}
+            <a href={waLink(waText)} target="_blank" rel="noopener">{single ? 'Pide tu combo' : 'Arma tu combo'} por chat al {site.whatsappDisplay}</a>
           </p>
         )}
       </div>
@@ -190,14 +211,16 @@ const arches = flavors.slice(0, 3);
     background: color-mix(in oklab, var(--accent) 18%, var(--cream));
     box-shadow: 0 30px 50px -34px color-mix(in oklab, var(--accent) 60%, var(--ink));
   }
+  /* El sello va en la esquina, sobre el hueco que deja el arco: sin tapar la lata. */
   .pack-seal {
+    --seal: clamp(72px, 8vw, 104px);
     position: absolute;
-    right: -2%;
-    top: 0;
+    right: calc(var(--seal) * -.3);
+    top: calc(var(--seal) * -.55);
     display: grid;
     place-content: center;
     justify-items: center;
-    width: clamp(72px, 8vw, 104px);
+    width: var(--seal);
     aspect-ratio: 1;
     border-radius: 50%;
     background: var(--ink);
@@ -220,10 +243,11 @@ const arches = flavors.slice(0, 3);
     align-items: center;
     justify-content: space-between;
     gap: 12px;
+    min-height: 56px;
     padding: 8px 0;
     border-bottom: 1px solid var(--line);
   }
-  .pack-pick-name { display: inline-flex; align-items: center; gap: 10px; font-weight: 500; }
+  .pack-pick-name { display: inline-flex; align-items: center; gap: 10px; min-height: 38px; font-weight: 500; }
   .pack-unit { display: block; font-size: 12px; font-weight: 400; color: var(--ink-2); }
   .pack-step {
     display: inline-flex;
@@ -236,6 +260,8 @@ const arches = flavors.slice(0, 3);
   .pack-step button:hover:not(:disabled) { background: var(--warm); }
   .pack-step button:disabled { opacity: .35; cursor: default; }
   .pack-step output { min-width: 22px; text-align: center; font-family: var(--mono); }
+  .pack-fixed { font-size: 14px; color: var(--ink-2); white-space: nowrap; }
+  .pack-fixed output { font-family: var(--mono); color: var(--ink); }
   .pack-left { color: var(--ink-2); }
   .pack-out { margin-left: 2px; font-size: 12px; font-weight: 400; color: var(--ink-2); }
   .pack-pick.is-soldout .pack-pick-name { opacity: .55; }
@@ -257,11 +283,13 @@ const arches = flavors.slice(0, 3);
     line-height: 1;
     letter-spacing: -.02em;
   }
+  .pack-saving { color: var(--ink); font-weight: 500; }
   .pack-cta { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
   .pack-cta .btn:disabled { opacity: .45; cursor: default; }
   .pack-cta .btn:disabled:hover { color: var(--btn-fg); }
   .pack-cta .btn:disabled::before { display: none; }
   .pack-wa a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+  .pack-wa a { display: inline-block; padding-block: 6px; }
   .pack-added { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; color: var(--ink); }
 
   @media (min-width: 1000px) {
@@ -289,7 +317,10 @@ const arches = flavors.slice(0, 3);
     const detailBox = panel?.querySelector<HTMLElement>('[data-pack-detail]');
     const add = panel?.querySelector<HTMLButtonElement>('[data-pack-add]');
     const added = panel?.querySelector<HTMLElement>('[data-pack-added]');
-    const counts = new Map(rows.map((r) => [r.dataset.variant!, 0]));
+    // Con un solo sabor el combo arranca (y vuelve a quedar) lleno: no hay nada que elegir.
+    const single = rows.length === 1;
+    const start = single ? size : 0;
+    const counts = new Map(rows.map((r) => [r.dataset.variant!, start]));
     const units = new Map(rows.map((r) => [r.dataset.variant!, Number(r.dataset.unit)]));
     const initialDetail = detailBox?.textContent ?? '';
     // Latas disponibles por sabor (sin dato = sin límite).
@@ -300,14 +331,32 @@ const arches = flavors.slice(0, 3);
       rows.forEach((r) => {
         const n = counts.get(r.dataset.variant!)!;
         r.querySelector('output')!.value = String(n);
-        r.querySelector<HTMLButtonElement>('[data-step="-1"]')!.disabled = n === 0;
-        r.querySelector<HTMLButtonElement>('[data-step="1"]')!.disabled = total >= size || n >= (limits.get(r.dataset.variant!) ?? size);
+        const minus = r.querySelector<HTMLButtonElement>('[data-step="-1"]');
+        const plus = r.querySelector<HTMLButtonElement>('[data-step="1"]');
+        if (minus) minus.disabled = n === 0;
+        if (plus) plus.disabled = total >= size || n >= (limits.get(r.dataset.variant!) ?? size);
       });
       const missing = size - total;
-      if (left) left.textContent = missing === size ? `Elige ${size} latas.` : missing === 1 ? 'Te falta 1 lata.' : missing > 0 ? `Te faltan ${missing} latas.` : 'Tu caja está completa.';
-      if (add) add.disabled = missing !== 0;
+      // Un solo sabor sin latas suficientes para llenar el combo.
+      const short = single ? (limits.get(rows[0].dataset.variant!) ?? size) : size;
+      if (left) {
+        left.textContent = single
+          ? short >= size
+            ? 'Tu combo ya viene completo.'
+            : short === 0
+              ? 'Agotado por ahora.'
+              : `Por ahora no hay ${size} latas disponibles.`
+          : missing === size
+            ? `Elige ${size} latas.`
+            : missing === 1
+              ? 'Te falta 1 lata.'
+              : missing > 0
+                ? `Te faltan ${missing} latas.`
+                : 'Tu combo está completo.';
+      }
+      if (add) add.disabled = missing !== 0 || short < size;
       // Con precio por sabor, el total se arma con lo elegido (el servidor lo vuelve a calcular al pagar).
-      if (perItem && totalBox && detailBox) {
+      if (perItem && totalBox && detailBox && !single) {
         const sum = [...counts].reduce((s, [id, qty]) => s + qty * (units.get(id) ?? 0), 0);
         totalBox.textContent = total === 0 ? `Desde ${cop.format(price)}` : cop.format(sum);
         detailBox.textContent = total === 0 ? initialDetail : `${total} de ${size} latas`;
@@ -328,7 +377,7 @@ const arches = flavors.slice(0, 3);
     add?.addEventListener('click', () => {
       const picks = [...counts].filter(([, qty]) => qty > 0).map(([variantId, qty]) => ({ variantId, qty }));
       addBundle(bundleId, picks);
-      counts.forEach((_, k) => counts.set(k, 0));
+      counts.forEach((_, k) => counts.set(k, start));
       render();
       if (added) added.hidden = false;
     });

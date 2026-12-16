@@ -3,10 +3,10 @@
 // el servidor (que lo confirma con Mercado Pago); los parámetros de la URL no cambian nada.
 import BaseLayout from '../layouts/BaseLayout.astro';
 import { API_URL } from '../data/blend-api';
-import { waLink } from '../data/site';
+import { site, waLink } from '../data/site';
 ---
 <BaseLayout title="Tu pedido · Blend" description="Estado de tu pedido en Blend." noindex>
-  <section class="container section-sm order" data-api={API_URL ?? ''}>
+  <section class="container section-sm order" data-api={API_URL ?? ''} data-wa={site.whatsappDisplay}>
     <p class="eyebrow" data-number>Tu pedido</p>
     <h1 class="h2" data-title>Consultando tu pedido…</h1>
     <p class="body" data-text></p>
@@ -39,6 +39,13 @@ import { waLink } from '../data/site';
   const token = params.get('t');
   const cop = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 });
   const $ = (sel: string) => root.querySelector<HTMLElement>(sel)!;
+  // Aquí no se afirma que "no hubo cobro": el banco puede retener el monto unos días.
+  const CHARGED = `Si ves un cobro en tu banco, escríbenos por WhatsApp al ${root.dataset.wa} y lo revisamos.`;
+  // Mientras el pago se confirma se consulta cada 5 s los primeros 3 minutos y después cada 30 s,
+  // hasta unos 30 minutos. Al parar, la página lo dice en vez de prometer que "se actualiza sola".
+  const FAST = 36;
+  const SLOW = 54;
+  let watching = true;
 
   type Order = {
     number: string;
@@ -64,15 +71,20 @@ import { waLink } from '../data/site';
         ];
       case 'pending':
       case 'processing':
-        return ['Estamos confirmando tu pago', 'Con PSE o Efecty puede tardar un poco. Esta página se actualiza sola; también te llegará un correo.'];
+        return [
+          'Estamos confirmando tu pago',
+          watching
+            ? 'Con PSE o Efecty puede tardar un poco. Esta página se actualiza sola mientras la tengas abierta; también te avisamos por correo.'
+            : 'Con PSE o Efecty puede tardar un poco. Ya no estamos actualizando esta página: vuelve a cargarla más tarde o espera el correo de confirmación.',
+        ];
       case 'failed':
-        return ['El pago no se completó', 'No se hizo ningún cobro. Puedes volver al carrito e intentarlo con otro medio de pago.'];
+        return ['El pago no se completó', `Puedes volver al carrito e intentarlo con otro medio de pago. ${CHARGED}`];
       case 'canceled':
-        return ['El pago se canceló', 'El tiempo para pagar venció o se canceló el pago. No se hizo ningún cobro.'];
+        return ['El pago se canceló', `El tiempo para pagar venció o se canceló el pago. ${CHARGED}`];
       case 'refunded':
         return ['Pedido reembolsado', 'El dinero vuelve por el mismo medio de pago.'];
       default:
-        return ['Estamos revisando tu pedido', 'Te contactamos muy pronto para confirmarlo.'];
+        return ['Estamos revisando tu pedido', `Te escribimos para confirmarlo. Si prefieres, escríbenos por WhatsApp al ${root.dataset.wa}.`];
     }
   };
 
@@ -121,9 +133,10 @@ import { waLink } from '../data/site';
       const res = await fetch(`${api}/api/orders/${encodeURIComponent(id)}?t=${encodeURIComponent(token)}`);
       if (!res.ok) throw new Error(String(res.status));
       const order = (await res.json()) as Order;
+      const waiting = order.status === 'pending' || order.status === 'processing';
+      watching = waiting && attempt < FAST + SLOW;
       show(order);
-      // Mientras el pago se confirma, se vuelve a consultar (hasta ~3 min).
-      if ((order.status === 'pending' || order.status === 'processing') && attempt < 36) setTimeout(() => load(attempt + 1), 5000);
+      if (watching) setTimeout(() => load(attempt + 1), attempt < FAST ? 5000 : 30000);
     } catch {
       $('[data-title]').textContent = 'No pudimos consultar tu pedido';
       $('[data-text]').textContent = 'Si ya pagaste, tranquilo: te llegará un correo de confirmación. Si no, escríbenos.';

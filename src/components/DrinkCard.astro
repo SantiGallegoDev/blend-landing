@@ -27,6 +27,7 @@ const Heading = headingLevel;
         focus={d.card.focus}
         fit={d.card.fit}
         sizes={sizes}
+        boxRatio={4 / 5}
         maxWidth={900}
         transitionName={`bebida-${drink.id}`}
       />
@@ -73,7 +74,9 @@ const Heading = headingLevel;
   }
   .drink-card-link:hover .drink-card-media :global(img) { transform: scale(1.04); }
 
-  .drink-card-body { display: grid; gap: 6px; }
+  /* El cuerpo ocupa el alto que sobra y el pie baja al fondo: en una misma fila,
+     "Ver bebida" y el precio quedan alineados aunque los ingredientes ocupen más líneas. */
+  .drink-card-body { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; flex: 1; }
   .drink-card-name {
     font-family: var(--serif);
     font-weight: 320;
@@ -88,7 +91,9 @@ const Heading = headingLevel;
     justify-content: space-between;
     align-items: center;
     gap: 8px 12px;
-    margin-top: 10px;
+    width: 100%;
+    margin-top: auto;
+    padding-top: 10px;
   }
   .drink-card-foot .link-arrow { white-space: nowrap; }
   .drink-card-link:focus-visible { outline-offset: 6px; }

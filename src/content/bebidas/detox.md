@@ -3,11 +3,11 @@ name: Detox
 line: flow
 order: 1
 headline: Siéntete ligero.
-description: Fresca y equilibrada, a base de piña, apio, hierbabuena y limón.
+description: Fresca y equilibrada, con piña, apio, pepino, hierbabuena y limón. Vitamina C incluida.
 ingredients: [Piña, Hierbabuena, Apio, Pepino, Limón]
 extras: [Vitamina C]
 volume: 330 ml
-badges: [Sin azúcar añadida, Keto friendly, Mantener refrigerada, Ingredientes 100 % naturales]
+badges: [Sin azúcar añadida, Keto friendly, Mantener refrigerado, Ingredientes 100 % naturales]
 flavor: "#CAC05F"
 price: 10000
 card:
@@ -25,5 +25,5 @@ gallery:
   - src: ../../assets/bebidas/detox/despues-de-entrenar.png
     alt: Un hombre descansa después de entrenar con una lata de Detox en la mano
     focus: 40% 45%
-seoDescription: Detox de Blend Flow. Piña, hierbabuena, apio, pepino y limón, con vitamina C. Lata de 330 ml sin azúcar añadida, hecha en Armenia, Quindío.
+seoDescription: Detox de Blend. Piña, apio, pepino, hierbabuena y limón, con vitamina C. Lata de 330 ml sin azúcar añadida, hecha en Armenia, Quindío.
 ---

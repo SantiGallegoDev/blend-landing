@@ -1,11 +1,14 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
 import { site, waLink, instagramUrl, formatCOP, events } from '../data/site';
-import { getDrinks } from '../data/catalog';
-import { flowFormats } from '../data/shop';
+import { getDrinks, hasEbooks } from '../data/catalog';
+import { cartEnabled, flowFormats, getDelivery } from '../data/shop';
+import { faqLd } from '../data/seo';
 
 const drinks = await getDrinks();
 const flow = await flowFormats();
+const delivery = await getDelivery();
+const ebooks = await hasEbooks();
 const lata = flow.find((f) => f.id === 'lata');
 const six = flow.find((f) => f.id === 'six');
 const litro = flow.find((f) => f.id === 'litro');
@@ -13,28 +16,26 @@ const coffee = drinks
   .filter((d) => d.data.line === 'cold-coffee' && d.data.price)
   .map((d) => `${d.data.name} ${formatCOP(d.data.price!)}`)
   .join(' y ');
+const volume = drinks[0]?.data.volume ?? '330 ml';
+const wa = site.whatsappDisplay;
 
-// Respuestas escritas para la tienda con pago en línea (pasarela activa).
-const groups = [
+type Item = { q: string; a: string };
+const only = (items: (Item | false | null | undefined)[]) => items.filter((x): x is Item => !!x);
+
+// Respuestas escritas para la tienda con pago en línea. Todo lo que es un dato (precios, valor del
+// domicilio, municipios) sale del catálogo; no hay tiempos ni políticas que no estén confirmados.
+const groups: { id: string; title: string; cities?: string[]; items: Item[] }[] = [
   {
     id: 'bebidas',
     title: 'Bebidas',
-    items: [
+    items: only([
       {
         q: '¿Cuánto cuestan?',
-        a: `En la línea Flow (Detox, Pink Cloud y Sunset) la lata de 330 ml cuesta ${formatCOP(lata!.price)}, el six pack de 6 latas ${formatCOP(six!.price)} y la presentación de 1 litro ${formatCOP(litro!.price)}. En Cold Coffee: ${coffee}.`,
+        a: `En la línea Flow (Detox, Pink Cloud y Sunset) la lata de ${volume} cuesta ${formatCOP(lata!.price)}, el six pack de 6 latas ${formatCOP(six!.price)} y la presentación de 1 litro ${formatCOP(litro!.price)}. En Cold Coffee: ${coffee}.`,
       },
       {
         q: '¿Puedo armar el six pack con varios sabores?',
         a: 'Sí. El six pack Flow lo armas con los sabores que quieras; eliges la combinación antes de agregarlo al carrito.',
-      },
-      {
-        q: '¿Dónde entregan?',
-        a: `Entregamos en ${site.deliveryArea}. ${site.deliveryNotes.join(' ')} Si estás en otra ciudad, escríbenos y te contamos.`,
-      },
-      {
-        q: '¿Cómo hago un pedido?',
-        a: `Elige tus bebidas, agrégalas al carrito y paga aquí mismo. Después te escribimos para coordinar la hora de entrega. Si prefieres, también puedes pedir por WhatsApp al ${site.whatsappDisplay}.`,
       },
       {
         q: '¿Cómo se conservan?',
@@ -42,9 +43,50 @@ const groups = [
       },
       {
         q: '¿Qué llevan?',
-        a: 'Cada ficha muestra los ingredientes tal como aparecen en la etiqueta. Todas son latas de 330 ml sin azúcar añadida; la línea Flow además es keto friendly y lleva ingredientes 100 % naturales.',
+        a: `Cada ficha muestra los ingredientes tal como aparecen en la etiqueta. Todas vienen en lata de ${volume}, sin azúcar añadida${litro ? '; las de la línea Flow también vienen en presentación de 1 litro' : ''}. La línea Flow además es keto friendly y lleva ingredientes 100 % naturales.`,
       },
-    ],
+    ]),
+  },
+  {
+    id: 'entregas',
+    title: 'Pedidos y entregas',
+    cities: delivery.cities,
+    items: only([
+      {
+        q: '¿Cómo hago un pedido?',
+        a: `Elige tus bebidas, agrégalas al carrito y paga aquí mismo. Después te escribimos por WhatsApp para acordar la hora de entrega. Si prefieres, también puedes pedir por WhatsApp al ${wa}.`,
+      },
+      {
+        q: '¿Dónde entregan?',
+        a:
+          delivery.cities.length > 0
+            ? `Entregamos en ${delivery.area}. Los municipios con domicilio son ${delivery.citiesText}. Por ahora el pedido en línea solo llega a esos municipios.`
+            : `Entregamos en ${delivery.area}. Escríbenos por WhatsApp al ${wa} y te confirmamos si llegamos a tu municipio.`,
+      },
+      delivery.fee !== null && {
+        q: '¿Cuánto cuesta el domicilio?',
+        a:
+          delivery.fee === 0
+            ? 'El domicilio es gratis.'
+            : `${formatCOP(delivery.fee)} por pedido, sin importar cuántas bebidas lleves. Lo ves en el carrito antes de pagar.${ebooks ? ' Los e-books no pagan domicilio.' : ''}`,
+      },
+      {
+        q: '¿Cuándo llega mi pedido?',
+        a: delivery.promise,
+      },
+      cartEnabled && {
+        q: '¿Hay pedido mínimo?',
+        a: 'No. Puedes pedir desde una sola lata; el domicilio vale lo mismo para cualquier cantidad.',
+      },
+      cartEnabled && {
+        q: '¿Qué hago si pagué y no me llegó nada?',
+        a: `Revisa tu correo, también la carpeta de correo no deseado: ahí llega la confirmación con el número del pedido. Con PSE o Efecty el pago puede tardar un poco en confirmarse. Si no la encuentras o nadie te ha escrito, escríbenos por WhatsApp al ${wa} con tu nombre y lo revisamos.`,
+      },
+      {
+        q: '¿Y si hay un problema con mi pedido?',
+        a: `Escríbenos por WhatsApp al ${wa} o a ${site.email} con el número de tu pedido y lo revisamos contigo.`,
+      },
+    ]),
   },
   {
     id: 'eventos',
@@ -52,24 +94,32 @@ const groups = [
     items: [
       {
         q: '¿Hacen bebidas personalizadas para eventos?',
-        a: `${events.lead} ${events.motto} Cuéntanos tu idea por WhatsApp y te ayudamos a hacerla realidad. ${site.deliveryNotes[1]}`,
+        a: `${events.lead} ${events.motto} Cuéntanos tu idea por WhatsApp y te ayudamos a hacerla realidad. ${site.eventsNotice}`,
       },
     ],
   },
   {
+    // El ancla #e-books se conserva aunque todavía no haya ninguno publicado.
     id: 'e-books',
-    title: 'E-books',
-    items: [
-      { q: '¿En qué formato llegan?', a: 'En PDF, para leer en el teléfono, la tablet o el computador.' },
-      {
-        q: '¿Cómo los recibo?',
-        a: 'Apenas se confirma tu pago, te llega un correo con el enlace para descargarlo.',
-      },
-      {
-        q: '¿Puedo ver el contenido antes de comprar?',
-        a: 'Sí. Cada ficha muestra qué incluye el e-book y su índice.',
-      },
-    ],
+    title: ebooks ? 'E-books' : 'E-books · muy pronto',
+    items: ebooks
+      ? [
+          { q: '¿En qué formato llegan?', a: 'En PDF, para leer en el teléfono, la tablet o el computador.' },
+          {
+            q: '¿Cómo los recibo?',
+            a: 'Apenas se confirma tu pago, te llega un correo con el enlace para descargarlo.',
+          },
+          {
+            q: '¿Puedo ver el contenido antes de comprar?',
+            a: 'Sí. Cada ficha muestra qué incluye el e-book y su índice.',
+          },
+        ]
+      : [
+          {
+            q: '¿Ya puedo comprar e-books?',
+            a: `Todavía no: estamos preparando los primeros. Si quieres que te avisemos cuando salgan, escríbenos por WhatsApp al ${wa}.`,
+          },
+        ],
   },
   {
     id: 'pagos',
@@ -77,11 +127,11 @@ const groups = [
     items: [
       {
         q: '¿Cómo puedo pagar?',
-        a: 'Con tarjeta débito o crédito (Visa y Mastercard), PSE o Efecty.',
+        a: 'Con tarjeta débito o crédito (Visa y Mastercard), PSE o Efecty. El pago se hace en Mercado Pago.',
       },
       {
         q: '¿Es seguro pagar aquí?',
-        a: 'Sí. El pago se hace en una pasarela certificada: Blend nunca ve ni guarda los datos de tu tarjeta.',
+        a: 'Sí. El pago se hace en Mercado Pago: Blend nunca ve ni guarda los datos de tu tarjeta.',
       },
       {
         q: '¿Qué pasa si pago con PSE o Efecty?',
@@ -90,10 +140,14 @@ const groups = [
     ],
   },
 ];
+
+const feeText = delivery.fee ? `domicilio de ${formatCOP(delivery.fee)}` : 'domicilio';
 ---
 <BaseLayout
-  title="Ayuda · Blend"
-  description="Preguntas frecuentes sobre precios, entregas, eventos, e-books y pagos en Blend."
+  title={`Ayuda: domicilio, pagos y ${ebooks ? 'e-books' : 'pedidos'} · Blend`}
+  description={`Resuelve tus dudas sobre precios, ${feeText}, pagos con tarjeta, PSE o Efecty${ebooks ? ', e-books' : ''} y pedidos para eventos en Blend, Armenia.`}
+  jsonLd={faqLd(groups.flatMap((g) => g.items))}
+  breadcrumbs={[{ name: 'Ayuda', path: '/ayuda' }]}
 >
   <section class="container section help">
     <header class="help-head">
@@ -111,6 +165,16 @@ const groups = [
       <section class="help-group" id={g.id} aria-labelledby={`${g.id}-title`}>
         <h2 id={`${g.id}-title`} class="h3">{g.title}</h2>
         <div class="help-list">
+          {g.cities && g.cities.length > 0 && (
+            <div class="help-cities">
+              <p class="small">
+                Municipios con domicilio{delivery.feeText && ` · ${delivery.feeText}`}
+              </p>
+              <ul aria-label="Municipios con domicilio">
+                {g.cities.map((c) => <li class="chip">{c}</li>)}
+              </ul>
+            </div>
+          )}
           {g.items.map((item) => (
             <details>
               <summary>{item.q}</summary>
@@ -126,6 +190,7 @@ const groups = [
 <style>
   .help-head { display: grid; gap: 18px; justify-items: start; margin-bottom: clamp(40px, 6vw, 72px); }
   .help-contact { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-top: 6px; }
+  .help-contact .btn { max-width: 100%; }
   .help-group {
     display: grid;
     gap: 16px;
@@ -133,6 +198,8 @@ const groups = [
     border-top: 1px solid var(--line);
   }
   .help-list { display: grid; }
+  .help-cities { display: grid; gap: 10px; padding-bottom: 18px; border-bottom: 1px solid var(--line); }
+  .help-cities ul { display: flex; flex-wrap: wrap; gap: 8px; }
   .help-list details { border-bottom: 1px solid var(--line); }
   .help-list summary {
     cursor: pointer;

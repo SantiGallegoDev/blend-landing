@@ -181,7 +181,7 @@ test.describe('móvil: comprar', () => {
     const b = comboBuilder(page);
     for (let i = 0; i < 3; i++) await b.plus('Detox').tap();
     for (let i = 0; i < 3; i++) await b.plus('Sunset').tap();
-    await expect(b.left).toHaveText('Tu caja está completa.');
+    await expect(b.left).toHaveText('Tu combo está completo.');
     await b.add.tap();
     await expect(b.added).toBeVisible();
     await expectCartCount(page, 1);

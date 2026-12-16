@@ -10,20 +10,20 @@ const DRINKS = ['detox', 'pink-cloud', 'sunset', 'latte-ice', 'americano-ice'];
 // Ruta → texto del h1 (confirma que se sirvió la página correcta).
 const PAGES: { path: string; h1: RegExp; title: RegExp }[] = [
   { path: '/', h1: /\S/, title: /^Blend · / },
-  { path: '/bebidas', h1: /Cinco latas frías/, title: /Blend Drinks/ },
-  { path: '/bebidas/detox', h1: /^Detox$/, title: /^Detox · Blend Drinks$/ },
-  { path: '/bebidas/pink-cloud', h1: /^Pink Cloud$/, title: /^Pink Cloud · Blend Drinks$/ },
-  { path: '/bebidas/sunset', h1: /^Sunset$/, title: /^Sunset · Blend Drinks$/ },
-  { path: '/bebidas/latte-ice', h1: /^Latte Ice$/, title: /^Latte Ice · Blend Drinks$/ },
-  { path: '/bebidas/americano-ice', h1: /^Americano Ice$/, title: /^Americano Ice · Blend Drinks$/ },
-  { path: '/combos', h1: /Arma tu caja/, title: /^Combos · Blend$/ },
+  { path: '/bebidas', h1: /Cinco latas frías/, title: /^Bebidas en lata sin azúcar añadida · Blend Armenia$/ },
+  { path: '/bebidas/detox', h1: /^Detox$/, title: /^Detox: bebida de .+ · Blend$/ },
+  { path: '/bebidas/pink-cloud', h1: /^Pink Cloud$/, title: /^Pink Cloud: bebida de .+ · Blend$/ },
+  { path: '/bebidas/sunset', h1: /^Sunset$/, title: /^Sunset: bebida de .+ · Blend$/ },
+  { path: '/bebidas/latte-ice', h1: /^Latte Ice$/, title: /^Latte Ice: café frío con leche en lata · Blend$/ },
+  { path: '/bebidas/americano-ice', h1: /^Americano Ice$/, title: /^Americano Ice: café frío en lata · Blend$/ },
+  { path: '/combos', h1: /^Arma tu combo/, title: /^Combos y six packs de bebidas Blend: arma el tuyo$/ },
   { path: '/digital', h1: /formato digital/, title: /Blend Digital/ },
   { path: '/digital/borrador-01', h1: /Título del e-book uno/, title: /Blend Digital$/ },
   { path: '/carrito', h1: /^Carrito$/, title: /^Tu carrito · Blend$/ },
   { path: '/pedido', h1: /No encontramos tu pedido/, title: /^Tu pedido · Blend$/ },
-  { path: '/nosotros', h1: /Esto es Blend/, title: /^Nosotros · / },
-  { path: '/negocios', h1: /Llevamos Blend a tu lugar/, title: /^Negocios y eventos · / },
-  { path: '/ayuda', h1: /En qué te ayudamos/, title: /^Ayuda · Blend$/ },
+  { path: '/nosotros', h1: /Esto es Blend/, title: /^Nosotros: la historia de Katherine y Simón · Blend$/ },
+  { path: '/negocios', h1: /^Vende Blend en tu café, estudio o tienda/, title: /^Vende Blend en tu café, estudio o tienda · Armenia$/ },
+  { path: '/ayuda', h1: /En qué te ayudamos/, title: /^Ayuda: domicilio, pagos y e-books · Blend$/ },
   { path: '/privacidad', h1: /^Política de privacidad$/, title: /^Política de privacidad · Blend$/ },
   { path: '/terminos', h1: /^Términos y condiciones$/, title: /^Términos y condiciones · Blend$/ },
   { path: '/brand', h1: /Líquido y papel/, title: /Brand board/ },
@@ -282,17 +282,18 @@ test.describe('navegación', () => {
     const sections: [string, string][] = [
       ['Bebidas', '/bebidas'],
       ['Combos', '/combos'],
-      ['Digital', '/digital'],
+      ['E-books', '/digital'],
       ['Nosotros', '/nosotros'],
       ['Negocios', '/negocios'],
     ];
     for (const [label, path] of sections) {
-      // Por href y texto: el enlace de la sección actual lleva un "♥" decorativo (CSS) que entra en su nombre accesible.
       const link = nav.locator(`a[href="${path}"]`);
       await expect(link).toHaveText(label);
       await link.click();
       await expect(page).toHaveURL(`${SITE_ORIGIN}${path}`);
       await expect(link).toHaveAttribute('aria-current', 'page');
+      // El "♥" que marca la sección actual es un adorno (CSS): un lector de pantalla lee solo el nombre.
+      await expect(link).toHaveAccessibleName(label);
       await expect(nav.locator('a[aria-current="page"]')).toHaveCount(1);
       await expect(page.locator('h1')).toBeVisible();
     }

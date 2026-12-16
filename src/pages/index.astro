@@ -9,32 +9,53 @@ import DigitalShowcase from '../components/DigitalShowcase.astro';
 import Moments from '../components/Moments.astro';
 import HowToOrder from '../components/HowToOrder.astro';
 import BusinessTeaser from '../components/BusinessTeaser.astro';
-import { site, instagramUrl } from '../data/site';
-import { getFeaturedCombo } from '../data/shop';
+import { formatCOP, listText } from '../data/site';
+import { getDrinks, hasEbooks } from '../data/catalog';
+import { getDelivery, getFeaturedCombo } from '../data/shop';
+import { organizationLd, websiteLd } from '../data/seo';
 
 const featured = await getFeaturedCombo();
+const drinks = await getDrinks();
+const delivery = await getDelivery();
+// Sin e-books publicados, ni el título ni la descripción del inicio los prometen.
+const ebooks = await hasEbooks();
 
-const jsonLd = {
-  '@context': 'https://schema.org',
-  '@type': 'Organization',
-  name: 'Blend',
-  url: Astro.site?.toString(),
-  logo: new URL('/og-blend.jpg', Astro.site).toString(),
-  sameAs: [instagramUrl],
-  address: { '@type': 'PostalAddress', addressLocality: 'Armenia', addressRegion: 'Quindío', addressCountry: 'CO' },
-  email: site.email,
-  telephone: `+${site.whatsapp}`,
-  areaServed: site.deliveryArea,
-};
+// "Detox, Pink Cloud, Sunset y café frío en lata de 330 ml desde $ 10.000. …"
+const names = [
+  ...drinks.filter((d) => d.data.line === 'flow').map((d) => d.data.name),
+  ...(drinks.some((d) => d.data.line === 'cold-coffee') ? ['café frío'] : []),
+];
+const prices = drinks.flatMap((d) => (d.data.price ? [d.data.price] : []));
+const volume = drinks[0]?.data.volume ?? '330 ml';
+const description = [
+  `${listText(names)} en lata de ${volume}${prices.length > 0 ? ` desde ${formatCOP(Math.min(...prices))}` : ''}.`,
+  'Pide en línea y te las llevamos frías en Armenia y el Quindío.',
+  ...(ebooks ? ['También e-books.'] : []),
+].join(' ');
 ---
-<BaseLayout jsonLd={jsonLd}>
+<BaseLayout
+  title="Blend · Bebidas frías sin azúcar añadida en Armenia"
+  description={description}
+  jsonLd={[organizationLd(delivery.cities), websiteLd()]}
+>
   <HeroEcosystem />
   <DrinkShowcase />
   <ComboBuilder combo={featured} showAll />
   <IngredientStory />
-  <Bridge />
+  {ebooks && <Bridge />}
   <DigitalShowcase />
   <Moments />
   <HowToOrder />
   <BusinessTeaser />
 </BaseLayout>
+
+<style is:global>
+  /* Portada: es una página larga y cada fuente que termina de cargar obliga a recalcularla entera
+     (en un celular modesto eran más de 700 ms de bloqueo). Las secciones bajo el primer pantallazo
+     se calculan apenas al acercarse; el alto estimado evita saltos de la barra de desplazamiento. */
+  main > section:not(:first-child),
+  main ~ footer {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 900px;
+  }
+</style>

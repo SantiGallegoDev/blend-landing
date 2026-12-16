@@ -80,7 +80,7 @@ test.describe('errores al pagar', () => {
     try {
       await c.submit.click();
       await expect(c.error).toBeVisible();
-      await expect(c.error).toHaveText('No pudimos conectar con Mercado Pago. Intenta de nuevo en un momento.');
+      await expect(c.error).toHaveText('No pudimos abrir el pago. Inténtalo de nuevo en un momento.');
       await expectRecoverable(page, items);
       await expectCartCount(page, 2);
 
@@ -108,7 +108,7 @@ test.describe('errores al pagar', () => {
     await mocks.failMp(401, 1);
     try {
       await c.submit.click();
-      await expect(c.error).toHaveText('No pudimos conectar con Mercado Pago. Intenta de nuevo en un momento.');
+      await expect(c.error).toHaveText('No pudimos abrir el pago. Inténtalo de nuevo en un momento.');
       await expect(c.error).not.toContainText(/401|token|simulated/i);
       await expectRecoverable(page, items);
     } finally {
@@ -136,7 +136,7 @@ test.describe('errores al pagar', () => {
     const blocked = page.waitForResponse((res) => res.url() === `${API_ORIGIN}/api/checkout` && res.request().method() === 'POST');
     await c.submit.click();
     expect((await blocked).status()).toBe(429);
-    await expect(c.error).toHaveText('Demasiados intentos. Espera unos minutos.');
+    await expect(c.error).toHaveText('Hiciste demasiados intentos seguidos. Espera unos minutos e inténtalo de nuevo.');
     await expectRecoverable(page, items);
     expect(await db.ordersByEmail(who.email)).toHaveLength(0);
 
@@ -190,7 +190,7 @@ test.describe('errores al pagar', () => {
     await db.setDelivery({ ...before, fee: null });
     try {
       await c.submit.click();
-      await expect(c.error).toHaveText('Los domicilios todavía no están disponibles en línea. Escríbenos por WhatsApp.');
+      await expect(c.error).toHaveText('Por ahora coordinamos los domicilios por WhatsApp. Escríbenos al 311 366 7282.');
       await expectRecoverable(page, items);
       expect(await db.ordersByEmail(who.email)).toHaveLength(0);
     } finally {

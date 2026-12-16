@@ -1,23 +1,44 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
-import LegalDraft from '../components/LegalDraft.astro';
+import LegalSummary from '../components/LegalSummary.astro';
+import { hasEbooks } from '../data/catalog';
 
-// ⚠︎ Esqueleto de la política de tratamiento de datos (Ley 1581 de 2012 y Decreto 1377 de 2013).
-// Debe completarse con asesoría legal antes de activar el checkout.
+// Resumen de lo que la tienda hace hoy con los datos (lo que pide el carrito y para qué).
+// La política completa de tratamiento de datos (Ley 1581 de 2012) debe redactarla un abogado:
+// identificación del responsable, derechos, plazos y vigencia van en ese documento, no aquí.
+const ebooks = await hasEbooks();
+
 const sections = [
-  { title: 'Responsable del tratamiento', note: 'Identificación de Blend, NIT, domicilio, correo y teléfono de contacto.' },
-  { title: 'Datos que recolectamos', note: 'Nombre, correo, teléfono y dirección de entrega cuando haces un pedido o compras un e-book.' },
-  { title: 'Finalidades', note: 'Procesar pedidos, entregar productos digitales, emitir facturas y responder solicitudes.' },
-  { title: 'Derechos del titular', note: 'Conocer, actualizar, rectificar y suprimir tus datos, y revocar la autorización.' },
-  { title: 'Cómo ejercer tus derechos', note: 'Canal, plazos de respuesta y procedimiento para consultas y reclamos.' },
-  { title: 'Proveedores', note: 'Servicios que tratan datos por cuenta de Blend (pagos, correo, alojamiento).' },
-  { title: 'Vigencia', note: 'Fecha de entrada en vigor y tiempo de conservación de la información.' },
+  {
+    title: 'Qué datos te pedimos',
+    body: [
+      'Para hacer un pedido en el carrito te pedimos tu nombre, tu correo y tu celular. Si el pedido lleva bebidas, también el municipio, la dirección de entrega y, si quieres, indicaciones para llegar.',
+      'Cuando autorizas el tratamiento de tus datos guardamos la fecha y la dirección IP desde la que lo hiciste. Mientras armas el pedido, el carrito se guarda solo en tu navegador.',
+    ],
+  },
+  {
+    title: 'Para qué los usamos',
+    body: [
+      `Para gestionar tu pedido: enviarte la confirmación por correo, escribirte por WhatsApp para acordar la entrega y llevar las bebidas a la dirección que nos diste.${ebooks ? ' Si compras un e-book, a tu correo llega el enlace para descargarlo.' : ''}`,
+      'Si nos escribes por WhatsApp, por correo o desde la página de Negocios, usamos lo que nos cuentas para responderte.',
+    ],
+  },
+  {
+    title: 'Pagos',
+    body: [
+      'El pago se hace en Mercado Pago. Blend no ve ni guarda los datos de tu tarjeta. Para crear el pago le enviamos a Mercado Pago tu correo y el detalle de lo que compras.',
+    ],
+  },
+  {
+    title: 'Preguntas sobre tus datos',
+    body: ['Si tienes una pregunta sobre tus datos, o quieres que los corrijamos o los borremos, escríbenos por cualquiera de los canales de contacto.'],
+  },
 ];
 ---
-<BaseLayout title="Política de privacidad · Blend" description="Política de tratamiento de datos personales de Blend." noindex>
-  <LegalDraft
+<BaseLayout title="Política de privacidad · Blend" description="Qué datos pide Blend al hacer un pedido y para qué los usa." noindex>
+  <LegalSummary
     title="Política de privacidad"
-    intro="Estamos preparando esta política con asesoría legal. Hoy solo usamos tus datos para responder tus mensajes y coordinar tus pedidos."
+    intro="Este es un resumen de lo que hacemos hoy con tus datos cuando compras en Blend. La política completa está en preparación."
     sections={sections}
   />
 </BaseLayout>

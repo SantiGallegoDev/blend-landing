@@ -2,12 +2,12 @@
 name: Pink Cloud
 line: flow
 order: 2
-headline: Acompaña tu hidratación.
-description: Ligera y refrescante, a base de pitahaya, limón y sal.
+headline: Hidratación con sabor a pitahaya.
+description: Ligera y refrescante, con pitahaya, limón y una pizca de sal. Vitamina C incluida, sin azúcar añadida.
 ingredients: [Pitahaya, Sal, Limón]
 extras: [Vitamina C]
 volume: 330 ml
-badges: [Sin azúcar añadida, Keto friendly, Mantener refrigerada, Ingredientes 100 % naturales]
+badges: [Sin azúcar añadida, Keto friendly, Mantener refrigerado, Ingredientes 100 % naturales]
 flavor: "#DC4981"
 price: 10000
 card:
@@ -22,5 +22,5 @@ gallery:
   - src: ../../assets/bebidas/pink-cloud/travertino-palmas.png
     alt: Lata de Pink Cloud con gotas de condensación sobre piedra clara
     focus: 50% 50%
-seoDescription: Pink Cloud de Blend Flow. Pitahaya, una pizca de sal y limón, con vitamina C. Lata de 330 ml sin azúcar añadida, hecha en Armenia, Quindío.
+seoDescription: Pink Cloud de Blend. Pitahaya, limón y una pizca de sal, con vitamina C. Lata de 330 ml sin azúcar añadida, hecha en Armenia, Quindío.
 ---

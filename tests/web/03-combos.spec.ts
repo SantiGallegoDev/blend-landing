@@ -34,7 +34,7 @@ test.describe('armar el six pack', () => {
     await expect(b.total).toHaveText(cop(sixPack().price));
     await expect(b.left).toHaveText('Elige 6 latas.');
     await expect(b.add).toBeDisabled();
-    await expect(b.add).toHaveText('Agregar caja al carrito');
+    await expect(b.add).toHaveText('Agregar combo al carrito');
   });
 
   test('exactamente 6 latas: ni menos (no deja agregar) ni más (no deja sumar)', async ({ page }) => {
@@ -51,7 +51,7 @@ test.describe('armar el six pack', () => {
     await expect(b.add).toBeDisabled();
 
     await b.plus('Sunset').click();
-    await expect(b.left).toHaveText('Tu caja está completa.');
+    await expect(b.left).toHaveText('Tu combo está completo.');
     await expect(b.add).toBeEnabled();
     // Con la caja llena no se puede sumar ningún sabor.
     for (const flavor of FLAVORS) await expect(b.plus(flavor)).toBeDisabled();
@@ -78,7 +78,7 @@ test.describe('armar el six pack', () => {
     await b.add.click();
 
     await expect(b.added).toBeVisible();
-    await expect(b.added).toContainText('Tu caja quedó en el carrito.');
+    await expect(b.added).toContainText('Tu combo quedó en el carrito.');
     await expectCartCount(page, 1);
     // El armador queda listo para otra caja.
     for (const flavor of FLAVORS) await expect(b.count(flavor)).toHaveText('0');
@@ -101,7 +101,7 @@ test.describe('armar el six pack', () => {
     await expect(page).toHaveURL(`${SITE_ORIGIN}/carrito`);
     const c = cartPage(page);
     await expect(c.lines).toHaveCount(1);
-    await expect(c.line('Six pack Flow')).toContainText('4× Detox, 1× Pink Cloud, 1× Sunset');
+    await expect(c.line('Six pack Flow')).toContainText('4 × Detox, 1 × Pink Cloud, 1 × Sunset');
     await expect(c.line('Six pack Flow').locator('.price')).toHaveText(cop(combo.price));
     await expect(c.subtotal).toHaveText(cop(combo.price));
     await expect(c.fee).toHaveText(cop(DELIVERY_FEE));
@@ -112,7 +112,7 @@ test.describe('armar el six pack', () => {
     await page.goto('/combos');
     const b = comboBuilder(page);
     await press(b.plus('Sunset'), 6);
-    await expect(b.left).toHaveText('Tu caja está completa.');
+    await expect(b.left).toHaveText('Tu combo está completo.');
     await expect(b.plus('Sunset')).toBeDisabled();
     await b.add.click();
     await expect(b.added).toBeVisible();
@@ -141,9 +141,9 @@ test.describe('armar el six pack', () => {
     // Una sola tarifa de domicilio para todo el pedido.
     await expect(c.total).toHaveText(cop(2 * sixPack().price + DELIVERY_FEE));
 
-    await c.lines.filter({ hasText: '6× Detox' }).getByRole('button', { name: 'Quitar' }).click();
+    await c.lines.filter({ hasText: '6 × Detox' }).getByRole('button', { name: 'Quitar' }).click();
     await expect(c.lines).toHaveCount(1);
-    await expect(c.lines.first()).toContainText('3× Pink Cloud, 3× Sunset');
+    await expect(c.lines.first()).toContainText('3 × Pink Cloud, 3 × Sunset');
     await expect(c.subtotal).toHaveText(cop(sixPack().price));
     await expectCartCount(page, 1);
   });
@@ -173,7 +173,7 @@ test.describe('six pack y stock', () => {
       await expect(b.left).toHaveText('Te faltan 4 latas.');
       // El resto de la caja se completa con otros sabores.
       await press(b.plus('Sunset'), 4);
-      await expect(b.left).toHaveText('Tu caja está completa.');
+      await expect(b.left).toHaveText('Tu combo está completo.');
       await expect(b.add).toBeEnabled();
     });
   });

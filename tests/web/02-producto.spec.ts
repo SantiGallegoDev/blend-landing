@@ -3,7 +3,7 @@
 import { SITE_ORIGIN } from '../setup/env';
 import { db } from '../helpers/db';
 import { lata, litro, seed, sixPack } from '../helpers/shop';
-import { cartPage, cop, expect, expectCartCount, press, productPage, storedCart, test } from '../helpers/web';
+import { cartPage, cop, expect, expectCartCount, ldNode, ldNodes, press, productPage, storedCart, test } from '../helpers/web';
 
 // Cambia el stock de unas variantes durante una prueba y lo deja como estaba.
 async function withStock(changes: [variantId: string, stock: number][], run: () => Promise<void>) {
@@ -42,8 +42,7 @@ test.describe('catálogo de bebidas', () => {
     for (const [slug, name] of DRINKS) {
       await page.goto(`/bebidas/${slug}`);
       await expect(productPage(page).price, name).toHaveText(cop(lata(slug).price));
-      const ld = JSON.parse((await page.locator('script[type="application/ld+json"]').textContent())!);
-      expect(ld).toMatchObject({ '@type': 'Product', name, offers: { price: lata(slug).price, priceCurrency: 'COP', availability: 'https://schema.org/InStock' } });
+      expect(ldNode(await ldNodes(page), 'Product')).toMatchObject({ name, offers: { price: lata(slug).price, priceCurrency: 'COP', availability: 'https://schema.org/InStock' } });
     }
 
     // Combos, e-books y preguntas frecuentes.
@@ -183,7 +182,7 @@ test.describe('ficha de bebida', () => {
     await page.goto('/carrito');
     const c = cartPage(page);
     await expect(c.lines).toHaveCount(3);
-    await expect(c.line('Six pack Flow').first()).toContainText('6× Sunset');
+    await expect(c.line('Six pack Flow').first()).toContainText('6 × Sunset');
     await expect(c.subtotal).toHaveText(cop(liter.price + 2 * sixPack().price));
   });
 
@@ -283,7 +282,7 @@ test.describe('stock en vivo', () => {
       await page.goto('/bebidas/americano-ice');
       const p = productPage(page);
       await expect(p.add).toHaveText('Agotado');
-      await expect(p.add).toHaveAttribute('aria-disabled');
+      await expect(p.add).toHaveAttribute('aria-disabled', 'true');
       await expect(p.add).toHaveClass(/is-soldout/);
       await expect(p.plus).toBeDisabled();
 

@@ -7,8 +7,9 @@ import PaymentMethods from '../../components/PaymentMethods.astro';
 import DrinkCard from '../../components/DrinkCard.astro';
 import { getDrinks } from '../../data/catalog';
 import { site, drinkLines, formatCOP, perUnit, waLink, type DrinkFormat } from '../../data/site';
-import { cartEnabled, comboForDrink, drinkFormats } from '../../data/shop';
+import { cartEnabled, comboForDrink, drinkFormats, getDelivery } from '../../data/shop';
 import { API_URL } from '../../data/blend-api';
+import { drinkDescription, drinkTitle, productLd } from '../../data/seo';
 
 export const getStaticPaths = (async () => {
   const drinks = await getDrinks();
@@ -27,37 +28,42 @@ const first = formats[0];
 // Con carrito, el six pack de esta ficha se llena con latas de este sabor.
 const canVariant = formats.find((f) => f.id === 'lata')?.variantId ?? first.variantId;
 const cart = cartEnabled && !!first.variantId;
+const delivery = await getDelivery();
 const formatLabel = (f: DrinkFormat) => [f.label, f.detail].filter(Boolean).join(' ').toLowerCase();
 const message = (qty: number, f: DrinkFormat) => `Hola Blend, quiero pedir ${qty} × ${d.name}, ${formatLabel(f)}.`;
-const packNote = formats.find((f) => f.note)?.note;
+// Los textos de la ficha siguen a la presentación elegida: lata, combo de latas u otro envase (1 litro).
+const kind = (f: DrinkFormat) => (f.units && f.units > 1 ? 'combo' : f.id === 'lata' ? 'lata' : 'otro');
+const sizeText = (f: DrinkFormat) => f.detail ?? f.label.toLowerCase();
+const pack = formats.find((f) => kind(f) === 'combo');
 
 // "Piña, hierbabuena, apio, pepino y limón, con vitamina C. 330 ml."
 const lower = (x: string) => x.charAt(0).toLowerCase() + x.slice(1);
 const list = (arr: string[]) => (arr.length > 1 ? `${arr.slice(0, -1).join(', ')} y ${arr.at(-1)}` : arr[0]);
 const ingredientsText = list(d.ingredients.map((x, i) => (i === 0 ? x : lower(x))));
 const extrasText = d.extras.length > 0 ? `, con ${list(d.extras.map(lower))}` : '';
-const sentence = `${ingredientsText}${extrasText}. ${d.volume}.`;
+const sentence = `${ingredientsText}${extrasText}.`;
 
-const ogImage = await getImage({ src: d.hero.src, width: 1200, format: 'jpg' });
-const jsonLd: Record<string, unknown> = {
-  '@context': 'https://schema.org',
-  '@type': 'Product',
-  name: d.name,
-  description: d.seoDescription,
-  image: new URL(ogImage.src, Astro.site).toString(),
-  brand: { '@type': 'Brand', name: 'Blend' },
-  category: `Bebidas · ${line.name}`,
-};
-if (d.price) {
-  jsonLd.offers = {
-    '@type': 'Offer',
-    price: d.price,
-    priceCurrency: 'COP',
-    availability: d.available ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock',
-  };
-}
+// Imagen al compartir el enlace: 1200×630 a partir de la foto de encabezado. Si esa foto es vertical
+// o un recorte con transparencia (saldría cortada o con el fondo negro), va la imagen general del sitio.
+const shareable = d.hero.fit !== 'contain' && d.hero.src.width > d.hero.src.height;
+const shareImage = shareable ? await getImage({ src: d.hero.src, width: 1200, height: 630, fit: 'cover', format: 'jpg' }) : null;
+// Para los datos estructurados sí va siempre la foto del producto (PNG si tiene transparencia).
+const productImage = shareImage ?? (await getImage({ src: d.hero.src, width: 1200, format: d.hero.fit === 'contain' ? 'png' : 'jpg' }));
+const jsonLd = productLd({ slug: drink.id, drink: d, category: `Bebidas · ${line.name}`, image: productImage.src, deliveryFee: delivery.fee });
 ---
-<BaseLayout title={`${d.name} · Blend Drinks`} description={d.seoDescription} image={ogImage.src} jsonLd={jsonLd}>
+<BaseLayout
+  title={drinkTitle(d)}
+  description={drinkDescription(d)}
+  image={shareImage?.src}
+  imageAlt={shareImage ? d.hero.alt : undefined}
+  ogType="product"
+  jsonLd={jsonLd}
+  breadcrumbs={[{ name: 'Bebidas', path: '/bebidas' }, { name: d.name, path: `/bebidas/${drink.id}` }]}
+>
+  <Fragment slot="head">
+    {d.price && <meta property="product:price:amount" content={String(d.price)} />}
+    {d.price && <meta property="product:price:currency" content="COP" />}
+  </Fragment>
   <article class="pdp flavored" style={`--flavor:${d.flavor}`}>
     <section class="pdp-hero">
       <div class="container pdp-hero-grid">
@@ -82,7 +88,7 @@ if (d.price) {
           <h1 class="h1 pdp-name">{d.name}</h1>
           <p class="pdp-headline"><em>{d.headline}</em></p>
           <p class="body">{d.description}</p>
-          <p class="small">{sentence}</p>
+          <p class="small">{sentence} <span data-size-text>{sizeText(first)}</span>.</p>
           <ul class="pdp-badges" aria-label="Sellos de la etiqueta">
             {d.badges.map((b) => <li class="chip"><span class="chip-dot"></span>{b}</li>)}
           </ul>
@@ -100,6 +106,8 @@ if (d.price) {
                       checked={i === 0}
                       data-price={f.price}
                       data-label={formatLabel(f)}
+                      data-kind={kind(f)}
+                      data-size={sizeText(f)}
                       data-variant={f.variantId}
                       data-bundle={f.bundleId}
                       data-units={f.units}
@@ -117,10 +125,15 @@ if (d.price) {
                 ))}
               </fieldset>
             )}
-            {packNote && (
-              <p class="small pdp-pack-note">
-                {packNote} <a href={combo ? `/combos#${combo.slug}` : '/combos'}>Combinar sabores</a>
+            {pack && (pack.note || pack.saving || pack.mix) && (
+              <p class="small pdp-pack-note" data-pack-note hidden>
+                {pack.saving ? `Ahorras ${formatCOP(pack.saving)} frente a ${pack.units} latas sueltas. ` : ''}
+                {pack.note}{' '}
+                {pack.mix && <a href={combo ? `/combos#${combo.slug}` : '/combos'}>Combinar sabores</a>}
               </p>
+            )}
+            {formats.some((f) => kind(f) === 'otro') && (
+              <p class="small pdp-format-note" data-format-note hidden>La foto muestra la lata de {d.volume}.</p>
             )}
 
             <p class="pdp-price price" data-total data-unit={first.price} aria-live="polite">{formatCOP(first.price)}</p>
@@ -162,9 +175,9 @@ if (d.price) {
             )}
           </div>
           <ul class="pdp-promise small">
-            <li>Entregamos frías en {site.deliveryArea}.</li>
-            <li>{site.deliveryNotes[0]}</li>
-            <li>Pagas aquí y te escribimos para coordinar la hora de entrega.</li>
+            <li>Entregamos frías en {delivery.area}. <a href="/ayuda#entregas">Ver municipios</a></li>
+            {delivery.feeText && <li>{delivery.feeText}.</li>}
+            <li>{delivery.promise}</li>
           </ul>
           <PaymentMethods size="sm" class="pdp-pay" />
         </div>
@@ -195,8 +208,8 @@ if (d.price) {
         <p class="eyebrow">Cómo disfrutarla</p>
         <ul class="heart-list body">
           <li>Guárdala en la nevera, como indica la etiqueta.</li>
-          <li>Ábrela fría y tómala directo de la lata o sobre hielo.</li>
-          <li>Cada lata trae {d.volume}.</li>
+          <li data-serve>Ábrela fría y tómala directo de la lata o sobre hielo.</li>
+          <li data-holds>Cada lata trae {d.volume}.</li>
         </ul>
       </div>
     </section>
@@ -204,11 +217,15 @@ if (d.price) {
     {d.gallery.length > 0 && (
       <section class="container pdp-gallery" aria-label="Galería">
         <ul class:list={['pdp-gallery-grid', `count-${d.gallery.length}`]}>
-          {d.gallery.map((g) => (
-            <li>
-              <Photo src={g.src} alt={g.alt} focus={g.focus} fit={g.fit} sizes="(min-width: 900px) 45vw, 100vw" />
-            </li>
-          ))}
+          {d.gallery.map((g) => {
+            // En móvil cada foto conserva su orientación: una horizontal no se recorta a 4:5.
+            const wide = g.src.width / g.src.height > 1.2;
+            return (
+              <li class:list={[{ 'is-wide': wide }]}>
+                <Photo src={g.src} alt={g.alt} focus={g.focus} fit={g.fit} sizes={wide ? '(min-width: 900px) 70vw, 100vw' : '(min-width: 900px) 45vw, 100vw'} />
+              </li>
+            );
+          })}
         </ul>
       </section>
     )}
@@ -246,7 +263,8 @@ if (d.price) {
 
   .pdp-buy { display: grid; gap: 16px; justify-items: start; }
   .pdp-crumbs { display: flex; gap: 8px; font-size: 14px; color: var(--ink-2); }
-  .pdp-crumbs a { text-decoration: underline; text-underline-offset: 3px; }
+  /* El relleno agranda la zona que se toca sin mover el texto. */
+  .pdp-crumbs a { display: inline-block; padding-block: 6px; margin-block: -6px; text-decoration: underline; text-underline-offset: 3px; }
   .pdp-headline {
     font-family: var(--serif);
     font-size: clamp(22px, 2.2vw, 30px);
@@ -305,7 +323,9 @@ if (d.price) {
   .format input:focus-visible + .format-chip { outline: 2px solid var(--ink); outline-offset: 3px; }
 
   .pdp-price { font-size: 20px; }
-  .pdp-pack-note a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+  .pdp-pack-note a,
+  .pdp-promise a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+  .pdp-promise a { display: inline-block; padding-block: 8px; margin-block: -8px; white-space: nowrap; }
   .pdp-wa a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
   .pdp-added { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; color: var(--ink); }
   .pdp-added:not([hidden]) { animation: added-in .5s var(--ease); }
@@ -338,6 +358,7 @@ if (d.price) {
   .pdp-buy :global(.pdp-pay) { color: var(--ink-2); }
   .pdp-promise li::before {
     content: '♥';
+    content: '♥' / '';
     position: absolute;
     left: 0;
     top: .15em;
@@ -401,6 +422,10 @@ if (d.price) {
     background: var(--tint);
   }
 
+  @media (max-width: 899px) {
+    .pdp-gallery-grid li.is-wide { aspect-ratio: 3 / 2; }
+  }
+
   .pdp-related .h2 { margin-bottom: clamp(28px, 4vw, 48px); }
   .pdp-related-grid {
     display: grid;
@@ -411,7 +436,7 @@ if (d.price) {
   @media (min-width: 900px) {
     .pdp-info { grid-template-columns: 1.4fr 1fr; gap: 72px; }
     .pdp-gallery-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
-    .pdp-gallery-grid.count-1 { grid-template-columns: minmax(0, 420px); }
+    .pdp-gallery-grid.count-1 { grid-template-columns: minmax(0, 420px); justify-content: center; }
     .pdp-gallery-grid.count-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .pdp-gallery-grid.count-2 li { aspect-ratio: 4 / 3; }
     .pdp-related-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 24px; }
@@ -446,6 +471,14 @@ if (d.price) {
     const barCta = bar?.querySelector<HTMLAnchorElement>('[data-buybar-cta]');
     const low = box.querySelector<HTMLElement>('[data-low]');
     const plus = box.querySelector<HTMLButtonElement>('[data-step="1"]');
+    // Textos que cambian con la presentación (la lata no es lo mismo que el litro).
+    const page = box.closest('article') ?? document;
+    const sizeText = page.querySelector<HTMLElement>('[data-size-text]');
+    const serve = page.querySelector<HTMLElement>('[data-serve]');
+    const holds = page.querySelector<HTMLElement>('[data-holds]');
+    const packNote = box.querySelector<HTMLElement>('[data-pack-note]');
+    const formatNote = box.querySelector<HTMLElement>('[data-format-note]');
+    const canTexts = { serve: serve?.textContent ?? '', holds: holds?.textContent ?? '' };
     const MAX = 24;
     let stock: Stock | null = null;
     let qty = 1;
@@ -464,7 +497,15 @@ if (d.price) {
     const update = () => {
       const chosen = radios.find((r) => r.checked);
       const label = chosen?.dataset.label ?? link.dataset.label ?? '';
+      const kind = chosen?.dataset.kind ?? 'lata';
       const unit = Number(chosen?.dataset.price ?? total?.dataset.unit ?? 0);
+      if (chosen) {
+        if (sizeText) sizeText.textContent = chosen.dataset.size ?? '';
+        if (serve) serve.textContent = kind === 'otro' ? 'Sírvela fría, sola o sobre hielo.' : canTexts.serve;
+        if (holds) holds.textContent = kind === 'otro' ? `Esta presentación trae ${label}.` : canTexts.holds;
+        if (packNote) packNote.hidden = kind !== 'combo';
+        if (formatNote) formatNote.hidden = kind !== 'otro';
+      }
       const max = Math.min(MAX, available(chosen));
       qty = Math.max(1, Math.min(qty, max));
       out.value = String(qty);
@@ -474,14 +515,15 @@ if (d.price) {
         [link, barCta].forEach((el) => {
           if (!el) return;
           el.classList.toggle('is-soldout', soldOut);
-          el.toggleAttribute('aria-disabled', soldOut);
+          if (soldOut) el.setAttribute('aria-disabled', 'true');
+          else el.removeAttribute('aria-disabled');
         });
         link.textContent = soldOut ? 'Agotado' : 'Agregar al carrito';
         if (barCta) barCta.textContent = soldOut ? 'Agotado' : 'Agregar';
         if (low) {
           low.hidden = !(stock && !chosen?.dataset.bundle && max > 0 && max <= 5);
-          // Solo la presentación en lata habla de latas; el litro y las demás, de unidades.
-          const [one, many] = !chosen || chosen.value === 'lata' ? ['lata', 'latas'] : ['unidad', 'unidades'];
+          // La lata habla de latas; el litro y las demás, de unidades de esa presentación.
+          const [one, many] = kind === 'lata' ? ['lata', 'latas'] : [`unidad de ${label}`, `unidades de ${label}`];
           low.textContent = max === 1 ? `Queda 1 ${one}.` : `Quedan ${max} ${many}.`;
         }
       }

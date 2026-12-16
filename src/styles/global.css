@@ -189,6 +189,8 @@ em, .it { font-style: italic; }
   color: var(--ink-2);
 }
 .mono { font-family: var(--mono); letter-spacing: .02em; }
+/* Palabras que no deben partirse entre dos líneas ("e-books"). */
+.nowrap { white-space: nowrap; }
 .price { font-family: var(--mono); font-size: 15px; letter-spacing: .02em; }
 
 /* ---------- logo (máscara: hereda el color del texto) ---------- */
@@ -262,6 +264,8 @@ em, .it { font-style: italic; }
   border-bottom: 1px solid currentColor;
   padding-bottom: 3px;
 }
+/* Como enlace suelto, que sea fácil de tocar con el dedo. */
+a.link-arrow { min-height: 32px; }
 .link-arrow::after {
   content: "→";
   transition: transform .45s var(--ease);
@@ -299,6 +303,8 @@ a:focus-visible .link-arrow::after { transform: translateX(5px); }
 }
 .heart-list li::before {
   content: "♥";
+  /* Adorno: con texto alternativo vacío los lectores de pantalla no lo leen. */
+  content: "♥" / "";
   position: absolute;
   left: 0;
   top: .1em;

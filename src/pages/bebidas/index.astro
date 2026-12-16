@@ -4,17 +4,22 @@ import Photo from '../../components/Photo.astro';
 import DrinkGrid from '../../components/DrinkGrid.astro';
 import ComboBuilder from '../../components/ComboBuilder.astro';
 import { getDrinks } from '../../data/catalog';
-import { flowFormats, getFeaturedCombo } from '../../data/shop';
-import { site, drinkLines, formatCOP, perUnit } from '../../data/site';
+import { cartEnabled, flowFormats, getDelivery, getFeaturedCombo } from '../../data/shop';
+import { drinkLines, formatCOP, listText, perUnit } from '../../data/site';
+import { itemListLd } from '../../data/seo';
 import sunset from '../../assets/bebidas/sunset/terrazo-durazno.png';
 
 const drinks = await getDrinks();
 const flow = await flowFormats();
+const delivery = await getDelivery();
 const fromPrice = Math.min(...drinks.map((d) => d.data.price ?? Infinity));
+const volume = drinks[0]?.data.volume ?? '330 ml';
 ---
 <BaseLayout
-  title="Blend Drinks · Bebidas frías en lata"
-  description={`Cinco bebidas en lata de 330 ml desde ${formatCOP(fromPrice)}: Detox, Pink Cloud y Sunset (línea Flow), Latte Ice y Americano Ice (Cold Coffee). Sin azúcar añadida. Entregas en ${site.deliveryArea}.`}
+  title="Bebidas en lata sin azúcar añadida · Blend Armenia"
+  description={`${drinks.length} bebidas en lata de ${volume} desde ${formatCOP(fromPrice)}: ${listText(drinks.map((d) => d.data.name))}. ${cartEnabled ? 'Pagas en línea' : 'Pides por WhatsApp'} y recibes frío en el Quindío.`}
+  jsonLd={itemListLd('Bebidas Blend', drinks.map((d) => ({ name: d.data.name, path: `/bebidas/${d.id}` })))}
+  breadcrumbs={[{ name: 'Bebidas', path: '/bebidas' }]}
 >
   <section class="cat-hero flavored" style="--flavor: var(--sunset)">
     <div class="cat-hero-media">
@@ -25,7 +30,7 @@ const fromPrice = Math.min(...drinks.map((d) => d.data.price ?? Infinity));
       <h1 class="h1" data-rise="2">Cinco latas frías, cada una con su <em>carácter</em>.</h1>
       <p class="lead" data-rise="3">
         Fruta, raíces y café de especialidad, sin azúcar añadida.
-        Las entregamos frías en {site.deliveryArea}.
+        Las entregamos frías en {delivery.area}.
       </p>
       <div class="cat-hero-actions" data-rise="4">
         <a class="btn btn-solid" href="#todas">Elige tu sabor</a>
@@ -81,12 +86,12 @@ const fromPrice = Math.min(...drinks.map((d) => d.data.price ?? Infinity));
     <div class="cat-delivery">
       <div>
         <p class="eyebrow">Entregas</p>
-        <h2 class="h3">Las entregamos frías en {site.deliveryArea}.</h2>
-        <p class="body">{site.deliveryNotes.join(' ')} Pagas aquí mismo y te escribimos para coordinar la hora de entrega.</p>
+        <h2 class="h3">Las entregamos frías en {delivery.area}.</h2>
+        <p class="body">{delivery.promise}{delivery.feeText && ` ${delivery.feeText}.`}</p>
       </div>
       <div class="cat-delivery-actions">
         <a class="btn btn-solid" href="#todas">Elige tus bebidas</a>
-        <a class="link-arrow" href="/ayuda#bebidas">Preguntas frecuentes</a>
+        <a class="link-arrow" href="/ayuda#entregas">Municipios y preguntas frecuentes</a>
       </div>
     </div>
   </section>

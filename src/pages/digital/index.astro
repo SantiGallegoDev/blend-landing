@@ -8,20 +8,36 @@ import { waLink } from '../../data/site';
 
 const ebooks = await getEbooks();
 const hasDrafts = ebooks.some((e) => e.data.draft);
+// Sin e-books: la página es una lista de espera (sin fichas ni tutorial de compra).
+const empty = ebooks.length === 0;
+const notifyLink = waLink('Hola Blend, avísame cuando salgan los e-books.');
 ---
 <BaseLayout
-  title="Blend Digital · E-books para tu día a día"
-  description="E-books de Blend para inspirarte en la cocina y en tu rutina. Conoce qué incluye cada uno antes de comprarlo."
+  title="E-books de cocina y bienestar · Blend Digital"
+  description={empty
+    ? 'Guías en PDF para tu cocina y tu rutina, de Blend. Escríbenos por WhatsApp y te avisamos cuando salgan los primeros títulos.'
+    : 'E-books de Blend para inspirarte en la cocina y en tu rutina. Conoce qué incluye cada uno antes de comprarlo.'}
+  breadcrumbs={[{ name: 'E-books', path: '/digital' }]}
 >
   <section class="dg-hero">
     <div class="container dg-hero-grid">
       <div class="dg-hero-copy">
-        <p class="eyebrow" data-rise>Blend Digital</p>
+        <p class="eyebrow" data-rise>{empty ? 'Blend Digital · muy pronto' : 'Blend Digital'}</p>
         <h1 class="h1" data-rise="2">Ideas para tu día a día, en formato <em>digital</em>.</h1>
-        <p class="lead" data-rise="3">
-          E-books prácticos para inspirarte en la cocina y en tu rutina.
-          En cada uno ves qué incluye, su índice y algunas páginas antes de decidir.
-        </p>
+        {empty ? (
+          <>
+            <p class="lead" data-rise="3">
+              Estamos preparando los primeros e-books de Blend, para inspirarte en la cocina y en tu rutina.
+              Si quieres, te avisamos por WhatsApp cuando salga el primero.
+            </p>
+            <a class="btn btn-solid" href={notifyLink} target="_blank" rel="noopener" data-rise="4">Avísame por WhatsApp</a>
+          </>
+        ) : (
+          <p class="lead" data-rise="3">
+            E-books prácticos para inspirarte en la cocina y en tu rutina.
+            En cada uno ves qué incluye, su índice y algunas páginas antes de decidir.
+          </p>
+        )}
       </div>
       <div class="dg-hero-art" data-tilt aria-hidden="true">
         <EbookCover3D title="Guías para tu día a día" mark="Blend Digital" size="lg" float />
@@ -29,27 +45,21 @@ const hasDrafts = ebooks.some((e) => e.data.draft);
     </div>
   </section>
 
-  <section class="container section-sm" aria-labelledby="dg-list-title">
-    <h2 id="dg-list-title" class="sr-only">Todos los e-books</h2>
-    {hasDrafts && (
-      <p class="dg-draft-note small">
-        <span class="badge-draft">Modo borrador</span>
-        Estas fichas son de ejemplo para revisar el diseño. Solo se ven en desarrollo y se reemplazan por los e-books reales.
-      </p>
-    )}
-    {ebooks.length > 0 ? (
+  {!empty && (
+    <section class="container section-sm" aria-labelledby="dg-list-title">
+      <h2 id="dg-list-title" class="sr-only">Todos los e-books</h2>
+      {hasDrafts && (
+        <p class="dg-draft-note small">
+          <span class="badge-draft">Modo borrador</span>
+          Estas fichas son de ejemplo para revisar el diseño. Solo se ven en desarrollo y se reemplazan por los e-books reales.
+        </p>
+      )}
       <ul class="dg-grid">
         {ebooks.map((ebook) => <li><EbookCard ebook={ebook} /></li>)}
       </ul>
-    ) : (
-      <div class="dg-empty">
-        <p class="h3">Estamos preparando la biblioteca.</p>
-        <p class="body">Cada e-book va a llegar con su índice, páginas de muestra y precio. Si quieres, te avisamos cuando salga el primero.</p>
-        <a class="link-arrow" href={waLink('Hola Blend, avísenme cuando salgan los e-books.')} target="_blank" rel="noopener">Avísame por WhatsApp</a>
-      </div>
-    )}
-    <DigitalHowTo />
-  </section>
+      <DigitalHowTo />
+    </section>
+  )}
 </BaseLayout>
 
 <style>
@@ -72,15 +82,6 @@ const hasDrafts = ebooks.some((e) => e.data.draft);
     margin-bottom: 28px;
   }
   .dg-grid { display: grid; gap: 48px 24px; }
-  .dg-empty {
-    display: grid;
-    gap: 12px;
-    justify-items: start;
-    padding: clamp(28px, 4vw, 48px);
-    border-radius: var(--r-lg);
-    border: 1px dashed color-mix(in oklab, var(--sage-ink) 40%, transparent);
-    background: color-mix(in oklab, var(--sage) 18%, var(--paper));
-  }
 
   @media (min-width: 700px) {
     .dg-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

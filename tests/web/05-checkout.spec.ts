@@ -213,7 +213,7 @@ test.describe('checkout: compra completa', () => {
     // Mercado Pago recibe el correo del comprador y el detalle con el domicilio.
     const mp = await mocks.mpOrder(mpOrderId);
     expect(mp.request!.payer.email).toBe(who.email);
-    expect(mp.request!.items.map((i: { title: string }) => i.title)).toEqual(['Detox · Lata 330 ml', 'Six pack Flow (2× Pink Cloud, 4× Sunset)', 'Domicilio Calarcá']);
+    expect(mp.request!.items.map((i: { title: string }) => i.title)).toEqual(['Detox · Lata 330 ml', 'Six pack Flow (2 × Pink Cloud, 4 × Sunset)', 'Domicilio Calarcá']);
 
     // 5. Pago aprobado → vuelve a /pedido.
     const { id } = await decidePayment(page, 'approved');
@@ -227,7 +227,7 @@ test.describe('checkout: compra completa', () => {
     await expect(o.lines.nth(0)).toContainText('Lata 330 ml');
     await expect(o.lines.nth(0).locator('.price')).toHaveText(cop(2 * detox.price));
     await expect(o.lines.nth(1)).toContainText('1 × Six pack Flow');
-    await expect(o.lines.nth(1)).toContainText('2× Pink Cloud, 4× Sunset');
+    await expect(o.lines.nth(1)).toContainText('2 × Pink Cloud, 4 × Sunset');
     await expect(o.lines.nth(1).locator('.price')).toHaveText(cop(combo.price));
     await expect(o.lines.nth(2)).toContainText('Domicilio · Calarcá');
     await expect(o.lines.nth(2).locator('.price')).toHaveText(cop(DELIVERY_FEE));
@@ -266,7 +266,7 @@ test.describe('checkout: compra completa', () => {
     const items = await db.items(id);
     expect(items.map((i) => [i.name, i.variant_name, i.quantity, i.total])).toEqual([
       ['Detox', 'Lata 330 ml', 2, 2 * detox.price],
-      ['Six pack Flow', '2× Pink Cloud, 4× Sunset', 1, combo.price],
+      ['Six pack Flow', '2 × Pink Cloud, 4 × Sunset', 1, combo.price],
     ]);
 
     // 7. Correos: confirmación al cliente y aviso al equipo.
@@ -276,7 +276,7 @@ test.describe('checkout: compra completa', () => {
       ['team_paid', TEAM_EMAIL, 'sent'],
     ]);
     const mail = await waitForEmail({ to: who.email, subject: `BLD-${pending.number}` });
-    expect(mail.subject).toBe(`Pedido BLD-${pending.number} confirmado`);
+    expect(mail.subject).toBe(`Blend: tu pedido BLD-${pending.number} está confirmado`);
     expect(mail.text).toContain('Detox');
     expect(mail.text).toContain('Six pack Flow');
     expect(mail.text).toContain('Carrera 25 # 38-12, casa 4');
@@ -364,7 +364,7 @@ test.describe('checkout: pago rechazado o pendiente', () => {
     const first = await decidePayment(page, 'rejected');
     const o = orderPage(page);
     await expect(o.title).toHaveText('El pago no se completó');
-    await expect(o.text).toHaveText('No se hizo ningún cobro. Puedes volver al carrito e intentarlo con otro medio de pago.');
+    await expect(o.text).toHaveText('Puedes volver al carrito e intentarlo con otro medio de pago. Si ves un cobro en tu banco, escríbenos por WhatsApp al 311 366 7282 y lo revisamos.');
     await expect(o.number).toHaveText(/^Pedido BLD-\d+$/);
     await expect(o.total).toHaveText(cop(3 * v.price + DELIVERY_FEE));
     await expect(o.primary).toHaveText('Volver al carrito');

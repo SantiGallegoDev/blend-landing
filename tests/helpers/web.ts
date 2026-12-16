@@ -130,6 +130,24 @@ export async function brokenImages(page: Page): Promise<string[]> {
   });
 }
 
+// ── Datos estructurados ────────────────────────────────────────────────────
+
+export type LdNode = Record<string, any>;
+
+// Nodos de datos estructurados (JSON-LD) de un HTML. Cada página publica un solo bloque con su "@graph".
+export function ldNodesOf(html: string): LdNode[] {
+  return html
+    .split('<script type="application/ld+json">')
+    .slice(1)
+    .flatMap((part) => {
+      const block = JSON.parse(part.slice(0, part.indexOf('</script>'))) as LdNode;
+      return Array.isArray(block['@graph']) ? (block['@graph'] as LdNode[]) : [block];
+    });
+}
+export const ldNodes = async (page: Page): Promise<LdNode[]> => ldNodesOf(await page.content());
+// El nodo de un tipo ("Product", "FAQPage"…), o undefined si la página no lo publica.
+export const ldNode = (nodes: LdNode[], type: string) => nodes.find((n) => n['@type'] === type);
+
 // Revisión básica de accesibilidad de lo que se ve: enlaces y botones con nombre, campos con etiqueta,
 // ids sin repetir y encabezados que no se saltan niveles. Devuelve la lista de problemas.
 export async function basicA11yProblems(page: Page): Promise<string[]> {

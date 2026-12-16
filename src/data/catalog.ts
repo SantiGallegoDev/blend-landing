@@ -8,6 +8,12 @@ export async function getEbooks(): Promise<Ebook[]> {
   return all.sort((a, b) => a.data.order - b.data.order);
 }
 
+// ¿Hay al menos un e-book publicado? Mientras no, la web los anuncia como "muy pronto":
+// sin enlaces a "ver los e-books", sin el tutorial de compra y con /digital fuera del sitemap.
+export async function hasEbooks(): Promise<boolean> {
+  return (await getEbooks()).some((e) => !e.data.draft);
+}
+
 export async function getDrinks() {
   const all = await getCollection('bebidas');
   return all.sort((a, b) => a.data.order - b.data.order);

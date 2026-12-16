@@ -4,9 +4,12 @@ import pinkCloud from '../assets/bebidas/pink-cloud/travertino-palmas.png';
 import Photo from './Photo.astro';
 import { navLinks, waLink } from '../data/site';
 import { cartEnabled } from '../data/shop';
+import { hasEbooks } from '../data/catalog';
 
 const path = Astro.url.pathname;
 const isCurrent = (href: string) => path === href || path.startsWith(`${href}/`);
+// Sin e-books publicados, el menú los anuncia como "muy pronto".
+const ebooks = await hasEbooks();
 const secondary = [
   { label: 'Combos', href: '/combos' },
   { label: 'Nosotros', href: '/nosotros' },
@@ -22,7 +25,9 @@ const secondary = [
 
     <nav class="nav-links" aria-label="Principal">
       {navLinks.map(({ label, href }) => (
-        <a href={href} aria-current={isCurrent(href) ? 'page' : undefined}>{label}</a>
+        <a href={href} aria-current={isCurrent(href) ? 'page' : undefined}>
+          {label}{href === '/digital' && !ebooks && <small class="nav-soon"> · muy pronto</small>}
+        </a>
       ))}
     </nav>
 
@@ -63,7 +68,7 @@ const secondary = [
           <span class="mini-book"></span>
         </span>
         <span class="drawer-door-label">
-          <span class="eyebrow">Blend Digital</span>
+          <span class="eyebrow">{ebooks ? 'Blend Digital' : 'Muy pronto'}</span>
           <span class="drawer-door-title">E-books</span>
         </span>
       </a>
@@ -96,7 +101,7 @@ const secondary = [
     justify-content: space-between;
     gap: 24px;
   }
-  .nav-logo { color: var(--ink); display: block; }
+  .nav-logo { color: var(--ink); display: flex; align-items: center; min-height: 44px; }
   .nav-logo .logo { height: 30px; }
 
   .nav-links { display: none; gap: 6px; }
@@ -110,8 +115,11 @@ const secondary = [
   }
   .nav-links a:hover { background: var(--cream); }
   .nav-links a[aria-current='page'] { background: var(--cream); }
+  .nav-soon { font-size: 12px; font-weight: 400; color: var(--ink-2); }
+  /* El corazón es adorno: con el texto alternativo vacío no se suma al nombre del enlace. */
   .nav-links a[aria-current='page']::after {
     content: '♥';
+    content: '♥' / '';
     position: absolute;
     left: 50%;
     bottom: -6px;
