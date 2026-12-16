@@ -53,8 +53,9 @@ const description = [
   /* Portada: es una página larga y cada fuente que termina de cargar obliga a recalcularla entera
      (en un celular modesto eran más de 700 ms de bloqueo). Las secciones bajo el primer pantallazo
      se calculan apenas al acercarse; el alto estimado evita saltos de la barra de desplazamiento. */
-  main > section:not(:first-child),
-  main ~ footer {
+  /* El pie queda fuera: con el pie sin dibujar, las herramientas de accesibilidad leen su texto claro
+     sobre el fondo crema de la página y lo reportan como contraste insuficiente. */
+  main > section:not(:first-child) {
     content-visibility: auto;
     contain-intrinsic-size: auto 900px;
   }
